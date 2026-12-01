@@ -739,3 +739,30 @@ td.amount { text-align: right; }
 @media (min-width: 640px) and (max-width: 1099.98px) {
   .page-actions > button { min-height: 44px; padding: 0 14px; font-size: 14px; gap: 6px; }
 }
+
+/* ---------- Print invoice split button + paper menu ---------- */
+.print-split { position: relative; display: inline-flex; align-items: stretch; }
+.print-split.block { display: flex; width: 100%; }
+.print-split .print-split-main { border-top-right-radius: 0; border-bottom-right-radius: 0; flex: 1 1 auto; justify-content: center; }
+.print-split .print-split-toggle { border-top-left-radius: 0; border-bottom-left-radius: 0; padding: 0 12px; margin-left: 1px; flex: 0 0 auto; }
+.print-split-paper { margin-left: 2px; padding: 0 6px; border: 1px solid rgba(255,255,255,.55); border-radius: 4px; font-size: 12px; line-height: 18px; font-weight: 700; }
+.print-menu { position: absolute; right: 0; top: calc(100% + 4px); z-index: 60; width: min(300px, calc(100vw - 32px)); padding: 6px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface); box-shadow: var(--shadow); }
+.print-split.block .print-menu { left: 0; right: auto; width: 100%; top: auto; bottom: calc(100% + 4px); }
+.print-menu-item { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 6px 10px; border: 0; border-radius: var(--r-sm); background: none; color: var(--text); font: inherit; font-size: 15px; text-align: left; cursor: pointer; }
+.print-menu-item:hover, .print-menu-item:focus-visible { background: var(--group); }
+.print-menu-item[aria-checked="true"] { font-weight: 600; }
+.print-menu-check { display: inline-flex; width: 18px; color: var(--brand); }
+.print-menu-text small { display: block; color: var(--muted); font-size: 13px; font-weight: 400; }
+.share-block { display: grid; gap: 10px; }
+@media (min-width: 640px) and (max-width: 1099.98px) {
+  .page-actions > .print-split > button { min-height: 44px; font-size: 14px; gap: 6px; }
+  .page-actions > .print-split > .print-split-main { padding: 0 14px; }
+}
+.business-form { display: grid; gap: 12px; padding: 8px; }
+.business-form label { display: grid; gap: 6px; font-size: 14px; font-weight: 600; }
+.business-form textarea { resize: vertical; }
+.business-form .hint { margin: 0; }
+.business-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.popover.business-pop { width: min(400px, calc(100vw - 32px)); }
+.row-code { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.warn-text { color: var(--due); }

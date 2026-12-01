@@ -17,12 +17,14 @@ import Pager from './ui/Pager.vue'
 import ListFooter from './ui/ListFooter.vue'
 import Toast from './ui/Toast.vue'
 import OrderHistory from './ui/OrderHistory.vue'
+import PrintButton from './print/PrintButton.vue'
+import { printNota, setActiveNota } from './print/printNota'
 import { isDesktop, usePaged } from './ui/usePaged'
 import { useScrolled } from './ui/useScrolled'
 import { api, collection, resource } from './api'
 import { date, money, moneyShort, orderCode, orderState, plural, quantity, stateLabel } from './format'
 import { intlLocale, locale, setLocale, t, useDefaultLocale } from './i18n'
-import { applySettings, businessLanguage, currency, lineMinorOf, MONEY_SCALE } from './settings'
+import { applySettings, business, businessLanguage, currency, lineMinorOf, MONEY_SCALE } from './settings'
 
 const currentPath = () => window.location.pathname.replace(/\/+$/, '') || '/'
 const staffPaths = { orders: '/admin/orders', customers: '/admin/hotels', products: '/admin/products', invoices: '/admin/invoices', prices: '/admin/prices', more: '/admin/more' }
@@ -78,8 +80,9 @@ const loginAlert = ref(null)
 const usernameInput = ref(null)
 const scrolled = useScrolled()
 
-const sellerName = import.meta.env.VITE_INVOICE_SELLER_NAME || 'OrderDesk'
-const sellerAddress = import.meta.env.VITE_INVOICE_SELLER_ADDRESS || ''
+// Seller block: Settings > Business (name, phone, address).
+const sellerName = computed(() => business.value.name || 'OrderDesk')
+const sellerAddress = computed(() => business.value.address)
 const supplierContact = import.meta.env.VITE_SUPPLIER_CONTACT || ''
 const supplierHref = computed(() => /^(mailto:|tel:|https?:\/\/)/.test(supplierContact) ? supplierContact
   : /@/.test(supplierContact) ? 'mailto:' + supplierContact
@@ -504,8 +507,31 @@ function moveOrder() {
     await refreshSummary()
   })
 }
-function printInvoice() {
-  window.print()
+// Printed invoice (NOTA): payments are fetched fresh so the note box is current.
+const notaPayments = ref({ key: '', list: [] })
+const notaKey = o => o ? o.id + ':' + o.revision + ':' + o.paidTotal : ''
+async function loadNotaPayments(order = savedOrder.value) {
+  if (order?.status !== 'invoiced') return []
+  const data = await api('/orders/' + order.id + '/payments')
+  notaPayments.value = { key: notaKey(order), list: data?.payments || [] }
+  return notaPayments.value.list
+}
+const notaSource = (payments = notaPayments.value.list) => ({ doc: { ...savedOrder.value, payments }, printedBy: session.value?.username })
+watch(() => savedOrder.value?.status === 'invoiced' ? notaKey(savedOrder.value) : '', key => {
+  setActiveNota(key ? () => notaSource(notaPayments.value.key === key ? notaPayments.value.list : []) : null)
+  if (key) loadNotaPayments().catch(() => {})
+}, { immediate: true })
+const printing = ref(false)
+async function printInvoice(paper) {
+  if (printing.value || savedOrder.value?.status !== 'invoiced') return
+  printing.value = true
+  try {
+    const payments = await loadNotaPayments()
+    await printNota(notaSource(payments), typeof paper === 'string' ? paper : undefined)
+  } catch (e) {
+    if (e.status === 401) sessionEnded()
+    error.value = e.message
+  } finally { printing.value = false }
 }
 async function paymentsChanged() {
   try {
@@ -521,7 +547,7 @@ function editCustomer(item) {
   clearMessages()
   if (page.value !== 'customers') navigate('customers')
   leaveListForDetail()
-  draft.value = item ? { ...item } : { name: '', phone: '', notes: '' }
+  draft.value = item ? { ...item, code: item.code || '', address: item.address || '' } : { name: '', phone: '', notes: '', code: '', address: '' }
   mode.value = 'edit-customer'
   window.scrollTo(0, 0)
 }
@@ -529,7 +555,7 @@ function saveCustomer() {
   return action(async () => {
     const d = draft.value
     const saved = await api(d.id ? '/customers/' + d.id : '/customers', d.id ? 'PUT' : 'POST', {
-      name: d.name, phone: d.phone || '', notes: d.notes || ''
+      name: d.name, phone: d.phone || '', notes: d.notes || '', code: d.code || '', address: d.address || ''
     })
     await refreshLookups()
     if (d.id) customerList.patch(saved)
@@ -538,6 +564,13 @@ function saveCustomer() {
     notice.value = t('Customer saved.')
   })
 }
+// Next free code for the product's first letter (B0065 style), as the server assigns it.
+const nextProductCode = computed(() => {
+  const name = (draft.value?.name || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()
+  const letter = /^[a-z]/i.test(name) ? name[0].toUpperCase() : 'X'
+  const used = (products.value || []).map(p => p.sku || '').filter(c => new RegExp('^' + letter + '\\d{4}$', 'i').test(c)).map(c => Number(c.slice(1)))
+  return letter + String(Math.min(9999, (used.length ? Math.max(...used) : 0) + 1)).padStart(4, '0')
+})
 function editProduct(item) {
   clearMessages()
   leaveListForDetail()
@@ -691,7 +724,7 @@ async function currencyChanged() {
         <div class="acts">
           <button v-if="hasSearch" class="icon-button" type="button" :aria-label="t('Search')" @click="focusSearch"><Icon name="search" :size="22" /></button>
           <button v-if="savedOrder" class="icon-button" type="button" :aria-label="t('Share order')" @click="shareSheet?.open()"><Icon name="share" :size="22" /></button>
-          <button v-if="savedOrder?.status === 'invoiced'" class="icon-button" type="button" :aria-label="t('Print invoice')" @click="printInvoice"><Icon name="print" :size="22" /></button>
+          <button v-if="savedOrder?.status === 'invoiced'" class="icon-button" type="button" :disabled="printing" :aria-label="t('Print invoice')" @click="printInvoice()"><Icon name="print" :size="22" /></button>
         </div>
       </header>
 
@@ -711,7 +744,7 @@ async function currencyChanged() {
             <button class="secondary desktop-only" type="button" @click="shareSheet?.open()"><Icon name="share" /> {{ t('Share order') }}</button>
             <button v-if="savedOrder.status === 'open'" class="primary desktop-only" type="button" :disabled="busy" @click="askMoveOrder('invoice')"><Icon name="file" /> {{ t('Generate invoice') }}</button>
           </template>
-          <button v-if="savedOrder?.status === 'invoiced'" class="primary desktop-only" type="button" @click="printInvoice"><Icon name="print" /> {{ t('Print invoice') }}</button>
+          <PrintButton v-if="savedOrder?.status === 'invoiced'" class="desktop-only" :busy="printing" @print="printInvoice" />
         </div>
       </header>
       <div v-if="error && !orderSheet && !confirm" class="alert error" role="alert">{{ error }}</div>
@@ -845,7 +878,7 @@ async function currencyChanged() {
           <button v-if="canEditOrder" class="secondary block" type="button" :disabled="busy" @click="editOrder"><Icon name="edit" /> {{ t('Edit order') }}</button>
           <button class="secondary block" type="button" @click="shareSheet?.open()"><Icon name="share" /> {{ t('Share order') }}</button>
           <button v-if="savedOrder.status === 'open'" class="primary block wide" type="button" :disabled="busy" @click="askMoveOrder('invoice')"><Icon name="file" /> {{ t('Generate invoice') }}</button>
-          <button v-if="savedOrder.status === 'invoiced'" class="primary block wide" type="button" @click="printInvoice"><Icon name="print" /> {{ t('Print invoice') }}</button>
+          <PrintButton v-if="savedOrder.status === 'invoiced'" class="wide" block :busy="printing" @print="printInvoice" />
         </div>
         <ShareOrder ref="shareSheet" :order="savedOrder" />
         <InvoicePayments v-if="savedOrder.status === 'invoiced'" :key="savedOrder.id + ':' + savedOrder.revision" :order-id="savedOrder.id" @sign-in-needed="sessionEnded" @changed="paymentsChanged" />
@@ -873,7 +906,7 @@ async function currencyChanged() {
             <div class="thead" aria-hidden="true"><span>{{ t('Customer') }}</span><span>{{ t('Phone') }}</span><span>{{ t('Notes') }}</span><span></span></div>
             <template v-if="!customerList.loading.value || customerList.items.value.length">
               <button v-for="c in customerList.items.value" :key="c.id" class="trow" type="button" :disabled="busy" @click="editCustomer(c)">
-                <span><b class="ell">{{ c.name }}</b></span>
+                <span><b class="ell">{{ c.name }}</b><small v-if="c.code" class="row-code">{{ c.code }}</small></span>
                 <span><span class="sr-only">, </span><span :class="{ muted: !c.phone }">{{ c.phone || t('No phone') }}</span></span>
                 <span><span class="sr-only">, </span><span class="ell" :class="{ muted: !c.notes }">{{ c.notes || t('No notes') }}</span></span>
                 <span class="chev-cell" aria-hidden="true"><Icon name="arrow" :size="18" /></span>
@@ -884,7 +917,7 @@ async function currencyChanged() {
           <div v-if="customerList.items.value.length" class="list mobile-list">
             <button v-for="c in customerList.items.value" :key="c.id" class="row-item with-chev" type="button" :disabled="busy" @click="editCustomer(c)">
               <span class="row"><span class="pname">{{ c.name }}</span></span>
-              <span class="row"><span class="meta">{{ c.phone || t('No phone') }}<template v-if="c.notes"> · {{ c.notes }}</template></span></span>
+              <span class="row"><span class="meta"><template v-if="c.code">{{ c.code }} · </template>{{ c.phone || t('No phone') }}<template v-if="c.notes"> · {{ c.notes }}</template></span></span>
               <Icon class="chev" name="arrow" />
             </button>
           </div>
@@ -898,6 +931,8 @@ async function currencyChanged() {
       <template v-else-if="mode === 'edit-customer'">
         <form class="panel padded edit-panel stack" @submit.prevent="saveCustomer">
           <div class="fields"><label>{{ t('Customer name') }} <input v-model.trim="draft.name" required maxlength="150" /></label><label>{{ t('Phone') }} <input v-model.trim="draft.phone" type="tel" maxlength="50" placeholder="+62 812-3456-7890" /></label></div>
+          <label>{{ t('Address') }} <textarea v-model="draft.address" rows="2" maxlength="500" autocomplete="street-address" :aria-describedby="'customer-address-hint'"></textarea><small id="customer-address-hint" class="hint">{{ t('Printed on invoices.') }}</small></label>
+          <label>{{ t('Customer code') }} <input v-model.trim="draft.code" maxlength="16" autocapitalize="characters" :placeholder="draft.id ? 'PLG-' + String(draft.id).padStart(4, '0') : 'PLG-0000'" aria-describedby="customer-code-hint" /><small id="customer-code-hint" class="hint">{{ t('Optional. Leave empty to use PLG and the customer number.') }}</small></label>
           <label>{{ t('Notes') }} <textarea v-model="draft.notes" rows="3" maxlength="1000"></textarea></label>
           <div class="actions"><button class="secondary" :disabled="busy" type="button" @click="back">{{ t('Back') }}</button><button class="primary" :disabled="busy" type="submit">{{ t('Save customer') }}</button></div>
         </form>
@@ -945,7 +980,7 @@ async function currencyChanged() {
       </template>
 
       <form v-else-if="mode === 'edit-product'" class="panel padded edit-panel stack" @submit.prevent="saveProduct">
-        <div class="fields"><label>{{ t('Product name') }} <input v-model.trim="draft.name" required maxlength="150" /></label><label>{{ t('SKU') }} <input v-model.trim="draft.sku" maxlength="64" /></label></div>
+        <div class="fields"><label>{{ t('Product name') }} <input v-model.trim="draft.name" required maxlength="150" /></label><label>{{ t('Product code') }} <input v-model.trim="draft.sku" maxlength="64" autocapitalize="characters" :placeholder="nextProductCode" aria-describedby="product-code-hint" /><small id="product-code-hint" class="hint" :class="{ 'warn-text': (draft.sku || '').length > 14 }">{{ (draft.sku || '').length > 14 ? t('Longer than 14 characters: the invoice will cut it off.') : t('Optional. Up to 14 characters fit on the invoice. Leave empty for the next code, e.g. {code}.', { code: nextProductCode }) }}</small></label></div>
         <label class="check"><input v-model="draft.active" type="checkbox" /> {{ t('Active and available for new orders') }}</label>
         <div class="section-row"><div><h2>{{ t('Selling units') }}</h2><p class="hint">{{ t('Set a price and optionally track stock manually for each unit, such as pcs, carton or kg. Orders do not deduct stock automatically.') }}</p></div></div>
         <div v-for="(u,i) in draft.units" :key="u.key" class="unit-fields">

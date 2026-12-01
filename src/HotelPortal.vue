@@ -13,7 +13,9 @@ import { useScrolled } from './ui/useScrolled'
 import { usePaged, isDesktop } from './ui/usePaged'
 import { api, collection, resource } from './api'
 import { date, money, orderCode, orderState, plural, quantity, stateLabel } from './format'
-import { lineMinorOf, MONEY_SCALE } from './settings'
+import { business, lineMinorOf, MONEY_SCALE } from './settings'
+import PrintButton from './print/PrintButton.vue'
+import { printNota, setActiveNota } from './print/printNota'
 import { t } from './i18n'
 
 const props = defineProps({ session: Object, busy: Boolean, sessionError: String })
@@ -39,8 +41,9 @@ const notice = ref('')
 const uncertain = ref(false)
 const scrolled = useScrolled()
 const supplierContact = import.meta.env.VITE_SUPPLIER_CONTACT || ''
-const sellerName = import.meta.env.VITE_INVOICE_SELLER_NAME || 'OrderDesk'
-const sellerAddress = import.meta.env.VITE_INVOICE_SELLER_ADDRESS || ''
+// Seller block: the supplier's Settings > Business.
+const sellerName = computed(() => business.value.name || 'OrderDesk')
+const sellerAddress = computed(() => business.value.address)
 let listScroll = 0
 
 const catalogList = usePaged(async ({ limit, offset }) => {
@@ -197,7 +200,12 @@ function submitOrder() {
     window.scrollTo(0, 0)
   })
 }
-function printOrder() { window.print() }
+// Printed invoice (NOTA); the portal payload already carries the payments.
+const notaSource = () => ({ doc: details.value, printedBy: props.session?.username })
+watch(() => details.value?.status === 'invoiced' ? details.value.id : null, id => setActiveNota(id ? notaSource : null), { immediate: true })
+function printOrder(paper) {
+  if (details.value?.status === 'invoiced') printNota(notaSource(), typeof paper === 'string' ? paper : undefined)
+}
 </script>
 
 <template>
@@ -224,7 +232,7 @@ function printOrder() { window.print() }
         <p class="mini" aria-hidden="true">{{ title }}</p>
         <div class="acts">
           <button v-if="details" class="icon-button" type="button" :aria-label="t('Share order')" @click="shareSheet?.open()"><Icon name="share" :size="22" /></button>
-          <button v-if="details?.status === 'invoiced'" class="icon-button" type="button" :aria-label="t('Print invoice')" @click="printOrder"><Icon name="print" :size="22" /></button>
+          <button v-if="details?.status === 'invoiced'" class="icon-button" type="button" :aria-label="t('Print invoice')" @click="printOrder()"><Icon name="print" :size="22" /></button>
         </div>
       </header>
       <header class="page-head">
@@ -239,7 +247,7 @@ function printOrder() { window.print() }
           <p v-else>{{ t('Your hotel’s invoices, payments and balance.') }}</p>
         </div>
         <div class="page-actions">
-          <button v-if="details?.status === 'invoiced'" class="primary desktop-only" type="button" @click="printOrder"><Icon name="print" /> {{ t('Print invoice') }}</button>
+          <PrintButton v-if="details?.status === 'invoiced'" class="desktop-only" @print="printOrder" />
           <button v-else-if="tab === 'orders' && !details" class="secondary" type="button" :disabled="controlsBusy" @click="guard(orderList.reload())">{{ t('Refresh') }}</button>
         </div>
       </header>
@@ -384,7 +392,10 @@ function printOrder() { window.print() }
           <div v-else-if="details.status === 'invoiced' && details.balance != null" class="order-total paid-line"><span>{{ details.balance > 0 ? t('Balance due') : t('Paid in full') }}</span><strong :class="{ 'due-text': details.balance > 0 }">{{ money(details.balance) }}</strong></div>
           <p v-if="details.notes && details.status !== 'invoiced'" class="document-notes"><strong>{{ t('Your notes') }}</strong><br>{{ details.notes }}</p>
         </section>
-        <div class="share-block no-print"><button class="secondary block" type="button" @click="shareSheet?.open()"><Icon name="share" /> {{ t('Share order') }}</button></div>
+        <div class="share-block no-print">
+          <button class="secondary block" type="button" @click="shareSheet?.open()"><Icon name="share" /> {{ t('Share order') }}</button>
+          <PrintButton v-if="details.status === 'invoiced'" class="mobile-only" block @print="printOrder" />
+        </div>
         <ShareOrder ref="shareSheet" :order="details" />
       </template>
 
