@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Support\Money;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
@@ -54,10 +55,23 @@ class OrderEditAfterInvoiceTest extends TestCase
         $this->assertSame(42500, $up['balance']);
         $this->assertSame('partially_paid', $up['paymentStatus']);
 
-        // Edited below what was paid: shown as paid with no balance (payments are kept).
+        // Edited below what was paid: paid, no balance due, and the overpayment is shown as credit.
         $down = $this->putJson("/api/orders/{$order['id']}", ['customerId' => $other, 'items' => [['quantity' => 1] + $line]])->assertOk()->json();
         $this->assertSame(0, $down['balance']);
+        $this->assertSame(212500, $down['overpaid']);
+        $this->assertNotNull($down['revisedAt']);
+        $this->assertNull($invoiced['revisedAt']);
         $this->assertSame('paid', $down['paymentStatus']);
+        $this->getJson("/api/orders/{$order['id']}/payments")->assertJsonPath('total', 42500)->assertJsonPath('paidTotal', 255000)
+            ->assertJsonPath('balance', 0)->assertJsonPath('overpaid', 212500)->assertJsonPath('status', 'paid');
+
+        // Payments belong to the hotel that paid: the customer can no longer change (M1).
+        $this->putJson("/api/orders/{$order['id']}", ['customerId' => $hotel, 'items' => [['quantity' => 1] + $line]])->assertStatus(409)
+            ->assertJsonPath('message', 'This order has payments recorded, so it can’t be moved to a different hotel.');
+        $this->withHeader('X-Locale', 'id')->putJson("/api/orders/{$order['id']}", ['customerId' => $hotel, 'items' => [['quantity' => 1] + $line]])->assertStatus(409)
+            ->assertJsonPath('message', 'Pesanan ini sudah memiliki pembayaran, jadi tidak bisa dipindahkan ke hotel lain.');
+        $this->withHeader('X-Locale', 'en');
+        $this->assertSame($other, (int) DB::table('orders')->where('id', $order['id'])->value('customer_id'));
         $this->postJson("/api/orders/{$order['id']}/payments", ['amount' => '1000', 'paidOn' => $today])->assertStatus(409);
 
         // Summary aggregates follow the edits too.
@@ -66,6 +80,58 @@ class OrderEditAfterInvoiceTest extends TestCase
         // Invoiced orders still can't be cancelled (unchanged rule); the edit history is recorded.
         $this->post("/api/orders/{$order['id']}/cancel", [], ['Accept' => 'application/json'])->assertStatus(409);
         $this->assertSame(4, DB::table('order_events')->where('order_id', $order['id'])->where('action', 'edited')->count());
+
+        // Each edit records what changed (before/after), who and when (L5).
+        $history = $this->getJson("/api/orders/{$order['id']}/history")->assertOk()->json();
+        $last = $history[0];
+        $this->assertSame('edited', $last['action']);
+        $this->assertSame('manager', $last['username']);
+        $this->assertNotNull($last['happenedAt']);
+        $this->assertSame(['before' => 297500, 'after' => 42500], $last['changes']['total']);
+        $this->assertSame(7, $last['changes']['items']['before'][0]['quantity']);
+        $this->assertSame(1, $last['changes']['items']['after'][0]['quantity']);
+        $this->assertSame($invoiced['invoiceNumber'], $last['changes']['invoiceNumber']);
+        $first = end($history);
+        $this->assertSame('created', $first['action']);
+        $this->assertNull($first['changes']);
+        $firstEdit = $history[count($history) - 3];
+        $this->assertSame('edited', $firstEdit['action']);
+        $this->assertSame(['before' => 'Hotel Kenanga Jakarta', 'after' => 'Villa Kemuning Bali'], $firstEdit['changes']['customer']);
+        $this->assertSame(['before' => '', 'after' => 'Tambah 2 pcs'], $firstEdit['changes']['notes']);
+    }
+
+    public function test_customer_change_is_allowed_while_unpaid_and_paging_params_are_validated(): void
+    {
+        $this->actingAs($this->staff('manager'));
+        [$hotel, $other, $product] = [$this->hotel('Hotel Kenanga Jakarta'), $this->hotel('Villa Kemuning Bali'), $this->product()];
+        $line = ['productId' => $product, 'unit' => 'pcs', 'quantity' => 1];
+        $order = $this->postJson('/api/orders', ['customerId' => $hotel, 'items' => [$line]])->assertCreated()->json();
+        $this->post("/api/orders/{$order['id']}/invoice", [], ['Accept' => 'application/json'])->assertOk();
+        $this->putJson("/api/orders/{$order['id']}", ['customerId' => $other, 'notes' => 'ok', 'items' => [$line]])->assertOk()->assertJsonPath('customerName', 'Villa Kemuning Bali');
+
+        foreach (['limit[]=1', 'limit=5&offset[]=1', 'limit=5&q[]=a', 'limit=5&status[]=open', 'limit=5&from[]=2026-01-01', 'to[]=x'] as $query) {
+            $this->getJson('/api/orders?'.$query)->assertStatus(422);
+        }
+        $this->getJson('/api/customers?limit[]=1')->assertStatus(422);
+        $this->getJson('/api/products?q[]=x')->assertStatus(422);
+        $this->withHeader('X-Locale', 'id')->getJson('/api/orders?limit=0')->assertStatus(422)->assertJsonPath('message', 'limit harus antara 1 dan 100.');
+    }
+
+    public function test_server_validation_messages_are_localised(): void
+    {
+        $this->actingAs($this->staff('manager'));
+        $this->withHeader('X-Locale', 'id');
+        $this->postJson('/api/customers', ['name' => str_repeat('a', 151)])->assertStatus(400)->assertJsonPath('message', 'Nama pelanggan harus terdiri dari 1 sampai 150 karakter.');
+        $this->postJson('/api/customers', ['name' => 'Hotel', 'phone' => str_repeat('1', 51)])->assertStatus(400)->assertJsonPath('message', 'Telepon paling banyak 50 karakter.');
+        $this->postJson('/api/customers', ['name' => 5])->assertStatus(400)->assertJsonPath('message', 'Nama pelanggan harus berupa teks.');
+        $this->postJson('/api/orders', ['customerId' => 'x', 'items' => []])->assertStatus(400)->assertJsonPath('message', 'ID pelanggan harus berupa bilangan bulat positif.');
+        $this->postJson('/api/products', ['name' => 'X', 'units' => [['unit' => 'pcs', 'price' => '10.5']]])->assertStatus(400)
+            ->assertJsonPath('message', 'Harga harus berupa rupiah bulat.');
+        $order = $this->postJson('/api/orders', ['customerId' => $this->hotel('Hotel A'), 'items' => [['productId' => $this->product(), 'unit' => 'pcs', 'quantity' => 1]]])->json();
+        $this->post("/api/orders/{$order['id']}/invoice", [], ['Accept' => 'application/json'])->assertOk();
+        $response = $this->postJson("/api/orders/{$order['id']}/payments", ['amount' => '', 'paidOn' => 'kemarin'])->assertStatus(422);
+        $this->assertSame('Jumlah wajib diisi.', $response->json('errors.amount.0'));
+        $this->assertStringNotContainsString('field', $response->json('errors.paidOn.0'));
     }
 
     public function test_cancelled_orders_stay_closed_and_stale_edits_are_rejected(): void
@@ -120,8 +186,8 @@ class OrderEditAfterInvoiceTest extends TestCase
         $this->getJson('/api/orders?limit=5&q=%230007')->assertJsonPath('total', 1)->assertJsonPath('items.0.id', 7);
         $this->getJson('/api/orders?limit=5&status=open')->assertJsonPath('total', 23);
         $this->getJson('/api/orders?limit=5&status=paid')->assertJsonPath('total', 0);
-        $this->getJson('/api/orders?limit=0')->assertStatus(400);
-        $this->getJson('/api/orders?limit=101')->assertStatus(400);
+        $this->getJson('/api/orders?limit=0')->assertStatus(422);
+        $this->getJson('/api/orders?limit=101')->assertStatus(422);
         $this->getJson('/api/orders/summary')->assertJsonPath('orders.counts.all', 23)->assertJsonPath('orders.open', 23)
             ->assertJsonPath('orders.month', 23 * 42500);
         $this->getJson('/api/customers?limit=1&q=kenanga')->assertJsonPath('total', 1);
@@ -129,19 +195,104 @@ class OrderEditAfterInvoiceTest extends TestCase
         $this->getJson('/api/orders')->assertOk()->assertJsonCount(23);
     }
 
-    public function test_switching_currency_keeps_nominal_amounts(): void
+    public function test_switching_currency_is_display_only_and_never_changes_amounts(): void
     {
         $this->actingAs($this->staff('manager'));
         $hotel = $this->hotel('Hotel Kenanga Jakarta');
         $product = $this->product();
         $order = $this->postJson('/api/orders', ['customerId' => $hotel, 'items' => [['productId' => $product, 'unit' => 'pcs', 'quantity' => 3]]])->assertCreated()->json();
+        $before = $this->moneySnapshot();
         $this->putJson('/api/settings', ['currency' => 'MYR'])->assertOk()->assertJsonPath('currency', 'MYR');
+        $this->assertSame($before, $this->moneySnapshot());
         $this->getJson("/api/orders/{$order['id']}")->assertJsonPath('total', 127500);
         $this->putJson('/api/products/'.$product, ['name' => 'Handuk', 'units' => [['unit' => 'pcs', 'price' => 12.75]]])->assertOk();
         $this->putJson('/api/settings', ['currency' => 'IDR'])->assertOk()->assertJsonPath('currency', 'IDR');
-        $this->getJson('/api/products')->assertJsonPath('0.units.0.price', 13);
+        // RM 12.75 shows as Rp 12,75: never rounded to 13.
+        $this->getJson('/api/products')->assertJsonPath('0.units.0.price', 12.75);
+        // ...and the product can still be saved unchanged in rupiah; a new fractional rupiah price is rejected.
+        $this->putJson('/api/products/'.$product, ['name' => 'Handuk', 'units' => [['unit' => 'pcs', 'price' => 12.75]]])->assertOk();
+        $this->putJson('/api/products/'.$product, ['name' => 'Handuk', 'units' => [['unit' => 'pcs', 'price' => 12.5]]])->assertStatus(400);
         $this->getJson("/api/orders/{$order['id']}")->assertJsonPath('total', 127500);
         $this->putJson('/api/settings', ['currency' => 'EUR'])->assertStatus(400);
+    }
+
+    public function test_large_amounts_survive_switching_both_ways(): void
+    {
+        $this->actingAs($this->staff('manager'));
+        $hotel = $this->hotel('Hotel Kenanga Jakarta');
+        $big = $this->postJson('/api/products', ['name' => 'Mesin Cuci Industri', 'units' => [['unit' => 'unit', 'price' => 999_999_999]]])->assertCreated()->json();
+        $this->postJson('/api/products', ['name' => 'Too big', 'units' => [['unit' => 'unit', 'price' => 1_000_000_000]]])->assertStatus(400);
+        $order = $this->postJson('/api/orders', ['customerId' => $hotel, 'items' => [['productId' => $big['id'], 'unit' => 'unit', 'quantity' => 12]]])->assertCreated()->json();
+        $this->assertSame(11_999_999_988, $order['total']);
+        $this->post("/api/orders/{$order['id']}/invoice", [], ['Accept' => 'application/json'])->assertOk();
+        $this->postJson("/api/orders/{$order['id']}/payments", ['amount' => '2500000', 'paidOn' => now('Asia/Kuala_Lumpur')->toDateString()])->assertCreated();
+        $before = $this->moneySnapshot();
+
+        // IDR -> MYR: Rp 999.999.999 shows as RM 999,999,999.00 and is still saveable, nothing rescaled.
+        $this->putJson('/api/settings', ['currency' => 'MYR'])->assertOk();
+        $this->assertSame($before, $this->moneySnapshot());
+        $this->getJson('/api/products')->assertJsonPath('0.units.0.price', 999_999_999);
+        $this->putJson('/api/products/'.$big['id'], ['name' => 'Mesin Cuci Industri', 'units' => [['unit' => 'unit', 'price' => 999_999_999]]])->assertOk();
+        $this->putJson('/api/products/'.$big['id'], ['name' => 'Mesin Cuci Industri', 'units' => [['unit' => 'unit', 'price' => '999999999.99']]])->assertOk();
+        $this->putJson('/api/products/'.$big['id'], ['name' => 'Mesin Cuci Industri', 'units' => [['unit' => 'unit', 'price' => 999_999_999]]])->assertOk();
+        $this->getJson("/api/orders/{$order['id']}")->assertJsonPath('total', 11_999_999_988)->assertJsonPath('paidTotal', 2_500_000)
+            ->assertJsonPath('balance', 11_997_499_988)->assertJsonPath('paymentStatus', 'partially_paid');
+
+        // MYR -> IDR: identical again.
+        $this->putJson('/api/settings', ['currency' => 'IDR'])->assertOk();
+        $this->assertSame($before, $this->moneySnapshot());
+        $this->getJson("/api/orders/{$order['id']}")->assertJsonPath('total', 11_999_999_988)->assertJsonPath('paidTotal', 2_500_000);
+    }
+
+    public function test_paid_status_survives_a_currency_switch(): void
+    {
+        DB::table('settings')->updateOrInsert(['key' => 'currency'], ['value' => 'MYR']);
+        $this->actingAs($this->staff('manager'));
+        $hotel = $this->hotel('Hotel Kenanga Jakarta');
+        $product = $this->postJson('/api/products', ['name' => 'Soap', 'units' => [['unit' => 'pcs', 'price' => '10.50']]])->assertCreated()->json('id');
+        $order = $this->postJson('/api/orders', ['customerId' => $hotel, 'items' => [['productId' => $product, 'unit' => 'pcs', 'quantity' => 3]]])->assertCreated()->json();
+        $this->assertSame(31.5, $order['total']);
+        $this->post("/api/orders/{$order['id']}/invoice", [], ['Accept' => 'application/json'])->assertOk();
+        $this->postJson("/api/orders/{$order['id']}/payments", ['amount' => '31.50', 'paidOn' => now('Asia/Kuala_Lumpur')->toDateString()])->assertCreated()
+            ->assertJsonPath('status', 'paid');
+        $before = $this->moneySnapshot();
+
+        $this->putJson('/api/settings', ['currency' => 'IDR'])->assertOk();
+        $this->assertSame($before, $this->moneySnapshot());
+        $this->getJson("/api/orders/{$order['id']}")->assertJsonPath('paymentStatus', 'paid')->assertJsonPath('total', 31.5)->assertJsonPath('balance', 0);
+        $this->getJson("/api/orders/{$order['id']}/payments")->assertJsonPath('status', 'paid')->assertJsonPath('paidTotal', 31.5);
+        $this->getJson('/api/orders/summary')->assertJsonPath('invoices.counts.paid', 1)->assertJsonPath('invoices.due', 0);
+
+        $this->putJson('/api/settings', ['currency' => 'MYR'])->assertOk();
+        $this->assertSame($before, $this->moneySnapshot());
+        $this->getJson("/api/orders/{$order['id']}")->assertJsonPath('paymentStatus', 'paid')->assertJsonPath('total', 31.5);
+    }
+
+    public function test_resaving_an_unchanged_order_after_a_switch_keeps_every_line_total(): void
+    {
+        $this->actingAs($this->staff('manager'));
+        $hotel = $this->hotel('Hotel Kenanga Jakarta');
+        $product = $this->postJson('/api/products', ['name' => 'Beras', 'units' => [['unit' => 'kg', 'price' => 12345]]])->assertCreated()->json('id');
+        $order = $this->postJson('/api/orders', ['customerId' => $hotel, 'items' => [['productId' => $product, 'unit' => 'kg', 'quantity' => 2.5]]])->assertCreated()->json();
+        $this->assertSame(30863, $order['total']); // whole rupiah, half up
+        $this->putJson('/api/settings', ['currency' => 'MYR'])->assertOk();
+        $resent = $this->putJson("/api/orders/{$order['id']}", ['customerId' => $hotel, 'items' => [['productId' => $product, 'unit' => 'kg', 'quantity' => 2.5, 'unitPrice' => 12345]]])->assertOk()->json();
+        $this->assertSame(30863, $resent['total']);
+        $this->assertSame([], DB::table('order_events')->where('order_id', $order['id'])->where('action', 'edited')->get()->map(fn ($e) => json_decode($e->details, true))->first());
+        // A real change in MYR is rounded to the sen.
+        $changed = $this->putJson("/api/orders/{$order['id']}", ['customerId' => $hotel, 'items' => [['productId' => $product, 'unit' => 'kg', 'quantity' => 2.4, 'unitPrice' => 12345]]])->assertOk()->json();
+        $this->assertSame(29628, $changed['total']);
+    }
+
+    /** Every stored money value, keyed by table. */
+    private function moneySnapshot(): array
+    {
+        $out = [];
+        foreach (Money::COLUMNS as $table => $columns) {
+            $out[$table] = DB::table($table)->get($columns)->map(fn ($r) => array_map('intval', (array) $r))->all();
+        }
+
+        return $out;
     }
 
     private function staff(string $username): User

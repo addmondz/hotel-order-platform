@@ -47,7 +47,7 @@ class PaymentTest extends TestCase
 
         $this->actingAs($staff)->getJson($url)
             ->assertOk()
-            ->assertExactJson(['payments' => [], 'paidTotal' => 0, 'balance' => 100.30, 'status' => 'unpaid']);
+            ->assertExactJson(['payments' => [], 'total' => 100.30, 'paidTotal' => 0, 'balance' => 100.30, 'overpaid' => 0, 'status' => 'unpaid']);
 
         $this->post($url, $this->input(['amount' => '35.15', 'reference' => 'Transfer A']), ['Accept' => 'application/json'])
             ->assertCreated()->assertJsonPath('status', 'partially_paid')->assertJsonPath('paidTotal', 35.15)->assertJsonPath('balance', 65.15)

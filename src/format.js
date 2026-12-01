@@ -10,12 +10,16 @@ const nf = (loc, opts) => {
 }
 
 // IDR: "Rp 1.250.000" (id-ID grouping, no decimals). MYR: "RM 1,250.00" (en-MY).
+// A rupiah amount with sen (saved while the business used MYR) shows them,
+// "Rp 12,75", instead of being silently rounded.
 // A no-break space follows the symbol; negatives use a real minus: "−Rp 50.000".
 export function money(value) {
   const n = Number(value ?? 0)
   const idr = currency.value === 'IDR'
   const body = idr
-    ? nf('id-ID', { maximumFractionDigits: 0, minimumFractionDigits: 0 }).format(Math.abs(Math.round(n)))
+    ? (Math.round(Math.abs(n) * 100) % 100 === 0
+        ? nf('id-ID', { maximumFractionDigits: 0, minimumFractionDigits: 0 }).format(Math.round(Math.abs(n)))
+        : nf('id-ID', { maximumFractionDigits: 2, minimumFractionDigits: 2 }).format(Math.abs(n)))
     : nf('en-MY', { maximumFractionDigits: 2, minimumFractionDigits: 2 }).format(Math.abs(n))
   return (n < 0 ? '\u2212' : '') + (idr ? 'Rp' : 'RM') + NBSP + body
 }
@@ -44,6 +48,15 @@ const dateFormat = () => {
   return dates.get(loc)
 }
 const dateKeyFormat = new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'Asia/Kuala_Lumpur' })
+
+const stamps = new Map()
+// id: "1 Des 2026 18.05", en: "1 Dec 2026, 18:05" (business time zone).
+export const dateTime = value => {
+  if (!value) return '—'
+  const loc = intlLocale()
+  if (!stamps.has(loc)) stamps.set(loc, new Intl.DateTimeFormat(loc, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Kuala_Lumpur' }))
+  return stamps.get(loc).format(new Date(value)).replace(/(\p{L})\./gu, '$1')
+}
 
 // id: "1 Des 2026", en: "1 Dec 2026".
 export const date = value => value ? dateFormat().format(new Date(value)).replace(/\./g, '') : '—'
