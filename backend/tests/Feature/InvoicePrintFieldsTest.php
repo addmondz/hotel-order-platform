@@ -90,12 +90,24 @@ class InvoicePrintFieldsTest extends TestCase
     {
         $this->actingAs($this->staff());
         $this->getJson('/api/settings')->assertOk()->assertJsonPath('timezone', 'Asia/Jakarta')->assertJsonPath('timezoneLabel', 'WIB')
-            ->assertJsonPath('businessName', '');
+            ->assertJsonPath('businessName', 'SKT')->assertJsonPath('businessPhone', '3062424 / 082371366667')->assertJsonPath('businessAddress', '');
+        // The SKT defaults stay editable; an emptied field stays empty.
+        $this->putJson('/api/settings', ['businessPhone' => ''])->assertOk()->assertJsonPath('businessPhone', '')->assertJsonPath('businessName', 'SKT');
         $this->putJson('/api/settings', ['timezone' => 'Asia/Makassar', 'businessName' => ' UD Sumber Rejeki ', 'businessPhone' => '0361 123', 'businessAddress' => "Jl. Raya Kuta 1\r\nBali"])
             ->assertOk()->assertJsonPath('timezone', 'Asia/Makassar')->assertJsonPath('timezoneLabel', 'WITA')
             ->assertJsonPath('businessName', 'UD Sumber Rejeki')->assertJsonPath('businessAddress', "Jl. Raya Kuta 1\nBali");
         $this->putJson('/api/settings', ['timezone' => 'Europe/London'])->assertStatus(400);
         $this->putJson('/api/settings', ['businessName' => str_repeat('a', 121)])->assertStatus(400);
+
+        // The migration fills only missing or empty details: typed details are kept.
+        $migration = require database_path('migrations/2026_12_04_000200_set_default_business_details.php');
+        $migration->up();
+        $this->getJson('/api/settings')->assertJsonPath('businessName', 'UD Sumber Rejeki')->assertJsonPath('businessPhone', '0361 123');
+        DB::table('settings')->whereIn('key', ['business_name', 'business_phone'])->update(['value' => '']);
+        $migration->up();
+        $this->getJson('/api/settings')->assertJsonPath('businessName', 'SKT')->assertJsonPath('businessPhone', '3062424 / 082371366667');
+        DB::table('settings')->whereIn('key', ['business_name', 'business_phone', 'business_address'])->delete();
+        $this->getJson('/api/settings')->assertJsonPath('businessName', 'SKT')->assertJsonPath('businessAddress', '');
 
         // Date filters use the chosen zone: 2026-11-01 00:30 WITA is 2026-10-31 16:30 UTC.
         $hotel = DB::table('customers')->insertGetId(['name' => 'Hotel', 'phone' => '', 'notes' => '']);

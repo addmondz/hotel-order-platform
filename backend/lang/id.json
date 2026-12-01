@@ -83,5 +83,8 @@
  "Choose a supported time zone.": "Pilih zona waktu yang didukung.",
  "Business name": "Nama usaha",
  "Business phone": "Telepon usaha",
- "Business address": "Alamat usaha"
+ "Business address": "Alamat usaha",
+ "(and :count more error)": "(dan :count kesalahan lain)",
+ "(and :count more errors)": "(dan :count kesalahan lain)",
+ "Enter the payment date as YYYY-MM-DD.": "Masukkan tanggal bayar dengan format TTTT-BB-HH."
 }

@@ -132,6 +132,19 @@ class OrderEditAfterInvoiceTest extends TestCase
         $response = $this->postJson("/api/orders/{$order['id']}/payments", ['amount' => '', 'paidOn' => 'kemarin'])->assertStatus(422);
         $this->assertSame('Jumlah wajib diisi.', $response->json('errors.amount.0'));
         $this->assertStringNotContainsString('field', $response->json('errors.paidOn.0'));
+        $this->assertSame('Jumlah wajib diisi. (dan 2 kesalahan lain)', $response->json('message'));
+        $this->postJson("/api/orders/{$order['id']}/payments", ['amount' => '', 'paidOn' => '2999-01-01'])->assertStatus(422)
+            ->assertJsonPath('message', 'Jumlah wajib diisi. (dan 1 kesalahan lain)');
+        $this->assertSame('Masukkan tanggal bayar dengan format TTTT-BB-HH.', $response->json('errors.paidOn.0'));
+        $this->assertStringNotContainsString('Y-m-d', json_encode($response->json()));
+
+        // Bad list parameters are 422 (unprocessable), like the other query checks.
+        $this->getJson('/api/orders?limit=20&status=PAID')->assertUnprocessable();
+        $this->getJson('/api/orders?limit=20&from=2026-02-30')->assertUnprocessable()->assertJsonPath('message', 'Tanggal harus berformat YYYY-MM-DD.');
+        $this->getJson('/api/orders?limit=20&scope=invoices&status=nope')->assertUnprocessable();
+        $this->getJson('/api/prices?customerId[]=13')->assertUnprocessable();
+        $this->getJson('/api/orders/99999999999999999999')->assertUnprocessable();
+        $this->getJson('/api/orders/99999')->assertNotFound();
     }
 
     public function test_cancelled_orders_stay_closed_and_stale_edits_are_rejected(): void
@@ -214,6 +227,26 @@ class OrderEditAfterInvoiceTest extends TestCase
         $this->putJson('/api/products/'.$product, ['name' => 'Handuk', 'units' => [['unit' => 'pcs', 'price' => 12.5]]])->assertStatus(400);
         $this->getJson("/api/orders/{$order['id']}")->assertJsonPath('total', 127500);
         $this->putJson('/api/settings', ['currency' => 'EUR'])->assertStatus(400);
+    }
+
+    public function test_a_sen_balance_left_after_switching_to_rupiah_can_be_paid_off_exactly(): void
+    {
+        $this->actingAs($this->staff('manager'));
+        $this->putJson('/api/settings', ['currency' => 'MYR'])->assertOk();
+        $hotel = $this->hotel('Hotel Kenanga Jakarta');
+        $product = $this->postJson('/api/products', ['name' => 'Handuk', 'units' => [['unit' => 'pcs', 'price' => '31.50']]])->assertCreated()->json('id');
+        $order = $this->postJson('/api/orders', ['customerId' => $hotel, 'items' => [['productId' => $product, 'unit' => 'pcs', 'quantity' => 1]]])->assertCreated()->json('id');
+        $this->post("/api/orders/{$order}/invoice", [], ['Accept' => 'application/json'])->assertOk();
+        $today = now('Asia/Jakarta')->toDateString();
+        $this->postJson("/api/orders/{$order}/payments", ['amount' => '20.25', 'paidOn' => $today])->assertCreated();
+        $this->putJson('/api/settings', ['currency' => 'IDR'])->assertOk();
+
+        // Sen are still refused unless they settle the balance exactly (Rp 11,25).
+        $this->postJson("/api/orders/{$order}/payments", ['amount' => '5.25', 'paidOn' => $today])->assertUnprocessable();
+        $this->postJson("/api/orders/{$order}/payments", ['amount' => '12', 'paidOn' => $today])->assertConflict();
+        $this->postJson("/api/orders/{$order}/payments", ['amount' => '11', 'paidOn' => $today])->assertCreated();
+        $this->postJson("/api/orders/{$order}/payments", ['amount' => '0.25', 'paidOn' => $today])->assertCreated()
+            ->assertJsonPath('balance', 0)->assertJsonPath('status', 'paid');
     }
 
     public function test_large_amounts_survive_switching_both_ways(): void

@@ -9,7 +9,7 @@ return [
     'array' => ':attribute harus berupa daftar.',
     'boolean' => ':attribute harus benar atau salah.',
     'date' => ':attribute bukan tanggal yang valid.',
-    'date_format' => ':attribute harus berformat :format.',
+    'date_format' => ':attribute harus berupa tanggal yang valid (TTTT-BB-HH).',
     'before_or_equal' => ':attribute harus tanggal sebelum atau sama dengan :date.',
     'after_or_equal' => ':attribute harus tanggal setelah atau sama dengan :date.',
     'email' => ':attribute harus berupa alamat email yang valid.',
