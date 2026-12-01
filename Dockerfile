@@ -4,6 +4,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY index.html vite.config.js ./
 COPY src ./src
+COPY scripts ./scripts
 # Optional public branding. Vite embeds these values in the browser bundle.
 ARG VITE_INVOICE_SELLER_NAME
 ARG VITE_INVOICE_SELLER_ADDRESS
