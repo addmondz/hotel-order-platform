@@ -48,9 +48,10 @@ class SecurityHeaders
             'X-Frame-Options' => 'SAMEORIGIN',
             'Referrer-Policy' => 'same-origin',
             'Permissions-Policy' => 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
-            'Cross-Origin-Opener-Policy' => 'same-origin',
         ];
+        // Browsers ignore COOP on plain HTTP (and log a console error), so it goes out with HSTS only over HTTPS.
         if ($request->isSecure()) {
+            $set['Cross-Origin-Opener-Policy'] = 'same-origin';
             $set['Strict-Transport-Security'] = 'max-age=31536000';
         }
         foreach ($set as $name => $value) {
