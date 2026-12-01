@@ -359,7 +359,23 @@ class OrderDeskController extends Controller
 
     public function updateOrder(Request $request, string $id)
     {
-        return response()->json($this->writeOrder($this->input($request), (int) $request->user()->id, $this->positiveId($id)));
+        $orderId = $this->positiveId($id);
+        // Reject edits to locked orders before looking at the request body, so a
+        // locked order gives the same clear answer whatever was sent.
+        $this->assertEditable(DB::table('orders')->where('id', $orderId)->first(['status']) ?? abort(404, 'Order not found.'));
+
+        return response()->json($this->writeOrder($this->input($request), (int) $request->user()->id, $orderId));
+    }
+
+    /**
+     * Only open orders can be edited. Once an invoice is generated (invoiced,
+     * partly paid or paid) the order is locked; payments are recorded separately.
+     */
+    private function assertEditable(object $order): void
+    {
+        abort_if($order->status === 'invoiced', 409, 'This order has been invoiced and can’t be edited.');
+        abort_if($order->status === 'cancelled', 409, 'This order has been cancelled and can’t be edited.');
+        abort_unless($order->status === 'open', 409, 'Only open orders can be edited.');
     }
 
     /**
@@ -396,7 +412,7 @@ class OrderDeskController extends Controller
             $old = null;
             if ($orderId !== null) {
                 $old = DB::table('orders')->where('id', $orderId)->lockForUpdate()->first() ?? abort(404, 'Order not found.');
-                abort_unless($old->status === 'open', 409, 'Only open orders can be edited.');
+                $this->assertEditable($old); // re-checked under the row lock
                 $this->expectRevision($input, $old);
                 abort_if($old->source === 'portal' && (int) $old->customer_id !== $customerId, 409, 'A hotel-submitted order cannot be moved to a different hotel.');
             }
