@@ -61,6 +61,22 @@ class Money
         return $minor % self::SCALE === 0 ? intdiv($minor, self::SCALE) : $minor / self::SCALE;
     }
 
+    /** Largest line or order total, in major units: Rp 999.999.999.999 (what the printed invoice fits). */
+    public const MAX_TOTAL_MAJOR = 999_999_999_999;
+
+    public static function maxTotal(): int
+    {
+        return self::MAX_TOTAL_MAJOR * self::SCALE;
+    }
+
+    /** "Rp 999.999.999.999" / "RM 999,999,999,999.00" for messages. */
+    public static function format(int $minor): string
+    {
+        $value = $minor / self::SCALE;
+
+        return self::places() === 0 ? 'Rp '.number_format($value, 0, ',', '.') : 'RM '.number_format($value, 2, '.', ',');
+    }
+
     public static function maxPrice(): int
     {
         return self::MAX_PRICE_MAJOR * self::SCALE + self::SCALE - 1;
