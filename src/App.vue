@@ -160,6 +160,7 @@ function focusSearch() {
   window.scrollTo({ top: Math.max(0, input.getBoundingClientRect().top + window.scrollY - 120), behavior: 'smooth' })
   input.focus({ preventScroll: true })
 }
+const basePrice = p => productFor(p.productId)?.units?.find(u => u.unit === p.unit)?.price ?? null
 const tabKey = computed(() => page.value === 'prices' ? 'more' : page.value)
 
 function syncSessionUrl() {
@@ -358,13 +359,23 @@ function editOrder() {
       notes: o.notes || '',
       items: o.items.map(line => ({ ...line, key: ++localItemId, suggestedPrice: line.unitPrice, priceSource: 'Saved price' })),
     }
+    orderDraftSnapshot = JSON.stringify(draftShape(orderDraft.value))
     orderSheet.value = true
   })
 }
 function closeOrderSheet() {
   if (busy.value) return
+  const d = orderDraft.value
+  const entered = d && !d.id && (d.items.some(i => i.productId !== '' || Number(i.quantity) > 0) || d.notes?.trim())
+  const edited = d?.id && orderDraftSnapshot && JSON.stringify(draftShape(d)) !== orderDraftSnapshot
+  if (entered || edited) {
+    confirm.value = { discard: true, title: d.id ? 'Discard your changes?' : 'Discard this order?', message: d.id ? 'Your edits to this order will be lost.' : 'The items you entered will be lost.', label: d.id ? 'Discard changes' : 'Discard order', cancel: 'Keep editing', danger: true }
+    return
+  }
   orderSheet.value = false
 }
+let orderDraftSnapshot = ''
+const draftShape = d => ({ c: String(d.customerId), n: d.notes || '', i: d.items.map(i => [String(i.productId), i.unit, String(i.quantity), String(i.unitPrice ?? '')]) })
 function saveOrder() {
   return action(async () => {
     const d = orderDraft.value
@@ -493,6 +504,11 @@ function removePrice(item) {
   confirm.value = { remove: item, title: 'Remove this custom price?', message: 'Future orders for this customer will use the base price.', label: 'Remove price', cancel: 'Keep price', danger: true }
 }
 function confirmAction() {
+  if (confirm.value?.discard) {
+    confirm.value = null
+    orderSheet.value = false
+    return
+  }
   if (confirm.value?.remove) {
     const item = confirm.value.remove
     return action(async () => {
@@ -568,6 +584,7 @@ function confirmAction() {
     <main class="content">
       <header class="topbar" :class="{ scrolled, 'with-back': mode }">
         <button v-if="mode" class="icon-button" type="button" :disabled="busy" :aria-label="'Back to ' + backLabel.toLowerCase()" @click="back"><Icon name="back" :size="24" /></button>
+        <span v-else class="topbar-brand"><span class="brand-symbol" aria-hidden="true">O</span><span class="wm">OrderDesk</span></span>
         <p class="mini" aria-hidden="true">{{ pageTitle }}</p>
         <div class="acts">
           <button v-if="hasSearch" class="icon-button" type="button" aria-label="Search" @click="focusSearch"><Icon name="search" :size="22" /></button>
@@ -609,7 +626,18 @@ function confirmAction() {
         </div>
         <section class="list-panel" aria-label="Orders">
           <p class="list-count">{{ plural(filteredOrders.length, 'order') }}</p>
-          <div v-if="filteredOrders.length" class="list">
+          <div v-if="filteredOrders.length" class="dtable desktop-only t-orders">
+            <div class="thead" aria-hidden="true"><span>Order #</span><span>Customer</span><span>Date</span><span>Status</span><span class="num">Balance due</span><span class="num">Total</span></div>
+            <button v-for="o in filteredOrders" :key="o.id" class="trow" type="button" :disabled="busy" @click="openOrder(o.id)">
+              <span><b class="ono">{{ orderCode(o.id) }}</b><small v-if="o.invoiceNumber" class="sub">{{ o.invoiceNumber }}</small></span>
+              <span><span class="sr-only">, </span><span class="ell">{{ o.customerName }}</span><small v-if="o.source === 'portal'" class="sub">Hotel portal</small></span>
+              <span><span class="sr-only">, </span>{{ date(o.createdAt) }}</span>
+              <span><span class="sr-only">, </span><span class="badge" :class="'b-' + orderState(o)">{{ stateLabel(orderState(o)) }}</span></span>
+              <span class="num"><span class="sr-only">, </span><template v-if="o.status === 'invoiced' && Number(o.balance) > 0"><span class="due-text">{{ money(o.balance) }}</span><span class="sr-only"> due</span></template><template v-else-if="orderState(o) === 'paid'"><span class="muted">Paid</span></template><span v-else class="muted" aria-hidden="true">—</span></span>
+              <span class="num"><span class="sr-only">, </span><span class="sr-only">total </span><b>{{ money(o.total) }}</b></span>
+            </button>
+          </div>
+          <div v-if="filteredOrders.length" class="list mobile-list">
             <button v-for="o in filteredOrders" :key="o.id" class="row-item" type="button" :disabled="busy" @click="openOrder(o.id)">
               <span class="row"><span class="ono">{{ orderCode(o.id) }}<small v-if="o.invoiceNumber"> · {{ o.invoiceNumber }}</small></span><span class="badge" :class="'b-' + orderState(o)">{{ stateLabel(orderState(o)) }}</span></span>
               <span class="row"><span class="cname">{{ o.customerName }}<template v-if="o.source === 'portal'"> · Hotel portal</template></span></span>
@@ -633,7 +661,19 @@ function confirmAction() {
           <div class="search-row"><label class="search"><Icon name="search" /><input v-model="search" type="search" aria-label="Search invoices" placeholder="Invoice, order or hotel" /></label></div>
         </div>
         <section class="list-panel" aria-label="Invoices">
-          <div v-if="filteredInvoices.length" class="list">
+          <div v-if="filteredInvoices.length" class="dtable desktop-only t-invoices">
+            <div class="thead" aria-hidden="true"><span>Invoice #</span><span>Order #</span><span>Customer</span><span>Issued</span><span>Status</span><span class="num">Balance due</span><span class="num">Total</span></div>
+            <button v-for="o in filteredInvoices" :key="o.id" class="trow" type="button" :disabled="busy" @click="openOrder(o.id)">
+              <span><b class="ono">{{ o.invoiceNumber || '—' }}</b></span>
+              <span><span class="sr-only">, </span>{{ orderCode(o.id) }}</span>
+              <span><span class="sr-only">, </span><span class="ell">{{ o.customerName }}</span></span>
+              <span><span class="sr-only">, </span><span class="sr-only">issued </span>{{ date(o.issuedAt) }}</span>
+              <span><span class="sr-only">, </span><span class="badge" :class="'b-' + orderState(o)">{{ orderState(o) === 'invoiced' ? 'Unpaid' : stateLabel(orderState(o)) }}</span></span>
+              <span class="num"><span class="sr-only">, </span><template v-if="orderState(o) !== 'paid'"><span class="due-text">{{ money(o.balance ?? o.total) }}</span><span class="sr-only"> due</span></template><span v-else class="muted">Paid</span></span>
+              <span class="num"><span class="sr-only">, </span><span class="sr-only">total </span><b>{{ money(o.total) }}</b></span>
+            </button>
+          </div>
+          <div v-if="filteredInvoices.length" class="list mobile-list">
             <button v-for="o in filteredInvoices" :key="o.id" class="row-item" type="button" :disabled="busy" @click="openOrder(o.id)">
               <span class="row"><span class="ono">{{ o.invoiceNumber || orderCode(o.id) }}</span><span class="badge" :class="'b-' + orderState(o)">{{ orderState(o) === 'invoiced' ? 'Unpaid' : stateLabel(orderState(o)) }}</span></span>
               <span class="row"><span class="cname">{{ o.customerName }}</span></span>
@@ -655,9 +695,10 @@ function confirmAction() {
             </div>
             <span class="badge" :class="'b-' + savedState">{{ stateLabel(savedState) }}</span>
           </header>
-          <div class="document-parties">
+          <div v-if="savedOrder.status === 'invoiced' || savedOrder.customerPhone" class="document-parties">
             <div v-if="savedOrder.status === 'invoiced'"><span>From</span><strong>{{ sellerName }}</strong><span v-if="sellerAddress" class="seller-address">{{ sellerAddress }}</span></div>
-            <div><span>{{ savedOrder.status === 'invoiced' ? 'Bill to' : 'Customer' }}</span><strong>{{ savedOrder.customerName }}</strong><span v-if="savedOrder.customerPhone">{{ savedOrder.customerPhone }}</span></div>
+            <div v-if="savedOrder.status === 'invoiced'"><span>Bill to</span><strong>{{ savedOrder.customerName }}</strong><span v-if="savedOrder.customerPhone">{{ savedOrder.customerPhone }}</span></div>
+            <div v-else><span>Phone</span><strong>{{ savedOrder.customerPhone }}</strong></div>
           </div>
           <div class="table-wrap wide-only"><table>
             <thead><tr><th>Item</th><th>Unit</th><th class="right">Quantity</th><th class="right">Unit price</th><th class="right">Amount</th></tr></thead>
@@ -695,7 +736,16 @@ function confirmAction() {
           <div class="search-row"><label class="search"><Icon name="search" /><input v-model="search" type="search" aria-label="Search customers" placeholder="Name, phone or notes" /></label></div>
         </div>
         <section class="list-panel" aria-label="Customers">
-          <div v-if="filteredCustomers.length" class="list">
+          <div v-if="filteredCustomers.length" class="dtable desktop-only t-customers">
+            <div class="thead" aria-hidden="true"><span>Customer</span><span>Phone</span><span>Notes</span><span></span></div>
+            <button v-for="c in filteredCustomers" :key="c.id" class="trow" type="button" :disabled="busy" @click="editCustomer(c)">
+              <span><b class="ell">{{ c.name }}</b></span>
+              <span><span class="sr-only">, </span><span :class="{ muted: !c.phone }">{{ c.phone || 'No phone' }}</span></span>
+              <span><span class="sr-only">, </span><span class="ell" :class="{ muted: !c.notes }">{{ c.notes || 'No notes' }}</span></span>
+              <span class="chev-cell" aria-hidden="true"><Icon name="arrow" :size="18" /></span>
+            </button>
+          </div>
+          <div v-if="filteredCustomers.length" class="list mobile-list">
             <button v-for="c in filteredCustomers" :key="c.id" class="row-item with-chev" type="button" :disabled="busy" @click="editCustomer(c)">
               <span class="row"><span class="pname">{{ c.name }}</span></span>
               <span class="row"><span class="meta">{{ c.phone || 'No phone' }}<template v-if="c.notes"> · {{ c.notes }}</template></span></span>
@@ -727,7 +777,18 @@ function confirmAction() {
           <div class="search-row"><label class="search"><Icon name="search" /><input v-model="search" type="search" aria-label="Search products" placeholder="Product name or SKU" /></label></div>
         </div>
         <section class="list-panel" aria-label="Products">
-          <div v-if="filteredProducts.length" class="list">
+          <div v-if="filteredProducts.length" class="dtable desktop-only t-products">
+            <div class="thead" aria-hidden="true"><span>Product</span><span>SKU</span><span>Unit</span><span class="num">Base price</span><span class="num">Stock</span><span>Status</span></div>
+            <button v-for="p in filteredProducts" :key="p.id" class="trow" type="button" :disabled="busy" @click="editProduct(p)">
+              <span><b class="ell">{{ p.name }}</b></span>
+              <span><span class="sr-only">, </span><span :class="{ muted: !p.sku }">{{ p.sku || 'No SKU' }}</span></span>
+              <span class="stacked"><span class="sr-only">, </span><span v-for="u in p.units" :key="u.unit">{{ u.unit }}</span></span>
+              <span class="num stacked"><span class="sr-only">, </span><span v-for="u in p.units" :key="u.unit">{{ money(u.price) }}</span></span>
+              <span class="num stacked"><span class="sr-only">, </span><span v-for="u in p.units" :key="u.unit" :class="{ muted: u.stock == null }">{{ u.stock == null ? 'Not tracked' : u.stock + ' in stock' }}</span></span>
+              <span><span class="sr-only">, </span><span class="badge" :class="p.active === false ? 'b-cancelled' : 'b-active'">{{ p.active === false ? 'Inactive' : 'Active' }}</span></span>
+            </button>
+          </div>
+          <div v-if="filteredProducts.length" class="list mobile-list">
             <button v-for="p in filteredProducts" :key="p.id" class="row-item" type="button" :disabled="busy" @click="editProduct(p)">
               <span class="row"><span class="pname">{{ p.name }}</span><span class="badge" :class="p.active === false ? 'b-cancelled' : 'b-active'">{{ p.active === false ? 'Inactive' : 'Active' }}</span></span>
               <span class="row"><span class="meta sku">{{ p.sku || 'No SKU' }}</span></span>
@@ -782,7 +843,17 @@ function confirmAction() {
           </form>
         </section>
         <section v-if="pricingCustomer && prices.length" class="list-panel" aria-label="Custom prices">
-          <div class="list">
+          <div class="dtable desktop-only t-prices">
+            <div class="thead" aria-hidden="true"><span>Product</span><span>Unit</span><span class="num">Base price</span><span class="num">Customer price</span><span class="num">Actions</span></div>
+            <div v-for="p in prices" :key="p.productId + ':' + p.unit" class="trow static">
+              <span><b class="ell">{{ productFor(p.productId)?.name || p.productName || 'Product ' + p.productId }}</b></span>
+              <span>{{ p.unit }}</span>
+              <span class="num muted">{{ basePrice(p) == null ? '—' : money(basePrice(p)) }}</span>
+              <span class="num"><b>{{ money(p.price) }}</b></span>
+              <span class="num"><span class="row-actions"><button class="chip small" :disabled="busy" type="button" :aria-label="'Edit price for ' + (productFor(p.productId)?.name || p.productName) + ', ' + p.unit" @click="editPrice(p)">Edit</button><button class="chip small danger-text" :disabled="busy" type="button" :aria-label="'Remove price for ' + (productFor(p.productId)?.name || p.productName) + ', ' + p.unit" @click="removePrice(p)">Remove</button></span></span>
+            </div>
+          </div>
+          <div class="list mobile-list">
             <div v-for="p in prices" :key="p.productId + ':' + p.unit" class="row-item static">
               <span class="row"><span class="pname">{{ productFor(p.productId)?.name || p.productName || 'Product ' + p.productId }}</span><span class="amt">{{ money(p.price) }}</span></span>
               <span class="row"><span class="meta">per {{ p.unit }}</span><span class="row-actions"><button class="chip small" :disabled="busy" type="button" @click="editPrice(p)">Edit</button><button class="chip small danger-text" :disabled="busy" type="button" @click="removePrice(p)">Remove</button></span></span>
@@ -859,10 +930,10 @@ function confirmAction() {
       <div class="sheet-form">
         <label>From <input v-model="dateFrom" type="date" :max="dateTo || undefined" /></label>
         <label>To <input v-model="dateTo" type="date" :min="dateFrom || undefined" /></label>
-        <p class="hint">{{ plural(filteredOrders.length, 'order') }} match.</p>
+        <p class="hint">{{ plural(filteredOrders.length, 'order') }} {{ filteredOrders.length === 1 ? 'matches' : 'match' }}.</p>
       </div>
       <template #footer>
-        <div class="foot-actions"><button class="secondary" type="button" :disabled="!dateFrom && !dateTo" @click="dateFrom = ''; dateTo = ''">Clear</button><button class="primary" type="button" @click="dateSheet = false">Show orders</button></div>
+        <div class="foot-actions"><button class="secondary" type="button" :disabled="!dateFrom && !dateTo" @click="dateFrom = ''; dateTo = ''; dateSheet = false">Clear</button><button class="primary" type="button" @click="dateSheet = false">Show orders</button></div>
       </template>
     </Sheet>
 

@@ -177,6 +177,7 @@ function printOrder() { window.print() }
     <main class="content">
       <header class="topbar" :class="{ scrolled, 'with-back': details }">
         <button v-if="details" class="icon-button" type="button" :disabled="controlsBusy" aria-label="Back to my orders" @click="navigate('orders')"><Icon name="back" :size="24" /></button>
+        <span v-else class="topbar-brand"><span class="brand-symbol" aria-hidden="true">O</span><span class="wm">OrderDesk</span></span>
         <p class="mini" aria-hidden="true">{{ title }}</p>
         <div class="acts">
           <button v-if="details?.status === 'invoiced'" class="icon-button" type="button" aria-label="Print invoice" @click="printOrder"><Icon name="print" :size="22" /></button>
@@ -209,7 +210,26 @@ function printOrder() { window.print() }
         </div>
         <section class="list-panel" aria-label="Products" :aria-busy="pending">
           <div v-if="!catalog && pending" class="skeleton" aria-hidden="true"><div v-for="n in 4" :key="n" class="sk-row"><span class="sk w60"></span><span class="sk w30"></span></div></div>
-          <div v-if="filteredProducts.length" class="list">
+          <div v-if="filteredProducts.length" class="dtable desktop-only t-catalog">
+            <div class="thead" aria-hidden="true"><span>Product</span><span>SKU</span><span>Unit</span><span class="num">Price</span><span class="num">Quantity</span></div>
+            <template v-for="product in filteredProducts" :key="product.id">
+              <div v-for="(unit, ui) in product.units" :key="unit.unit" class="trow static" :class="{ cont: ui > 0 }">
+                <span><b v-if="ui === 0" class="ell">{{ product.name }}</b><span v-else class="sr-only">{{ product.name }}</span></span>
+                <span><template v-if="ui === 0"><span :class="{ muted: !product.sku }">{{ product.sku || '—' }}</span></template></span>
+                <span>{{ unit.unit }}</span>
+                <span class="num"><b>{{ money(unit.price) }}</b></span>
+                <span class="num">
+                  <span v-if="lineFor(product, unit)" class="stepper" role="group" :aria-label="'Quantity of ' + product.name + ' (' + unit.unit + ')'">
+                    <button type="button" :aria-label="'Remove one ' + unit.unit" :disabled="controlsBusy" @click="step(lineFor(product, unit), -1)"><Icon name="minus" :size="18" /></button>
+                    <span class="qv" aria-live="polite">{{ lineFor(product, unit).quantity }}</span>
+                    <button type="button" :aria-label="'Add one ' + unit.unit" :disabled="controlsBusy" @click="step(lineFor(product, unit), 1)"><Icon name="plus" :size="18" /></button>
+                  </span>
+                  <button v-else type="button" class="secondary small add-btn" :aria-label="'Add ' + product.name + ' (' + unit.unit + ')'" :disabled="controlsBusy" @click="addItem(product, unit)"><Icon name="plus" :size="18" /> Add</button>
+                </span>
+              </div>
+            </template>
+          </div>
+          <div v-if="filteredProducts.length" class="list mobile-list">
             <article v-for="product in filteredProducts" :key="product.id" class="pcard">
               <div class="pname">{{ product.name }}</div>
               <div v-if="product.sku" class="sku">{{ product.sku }}</div>
@@ -267,7 +287,19 @@ function printOrder() { window.print() }
 
       <!-- My orders -->
       <section v-else-if="tab === 'orders' && !details" class="list-panel" aria-label="My orders">
-        <div v-if="orders.length" class="list">
+        <div v-if="orders.length" class="dtable desktop-only t-myorders">
+          <div class="thead" aria-hidden="true"><span>Order #</span><span>Invoice #</span><span>Date</span><span class="num">Items</span><span>Status</span><span class="num">Balance due</span><span class="num">Total</span></div>
+          <button v-for="order in orders" :key="order.id" type="button" class="trow" :disabled="controlsBusy" @click="selectOrder(order.id)">
+            <span><b class="ono">{{ orderCode(order.id) }}</b></span>
+            <span><span class="sr-only">, </span><span :class="{ muted: !order.invoiceNumber }">{{ order.invoiceNumber || 'Not invoiced' }}</span></span>
+            <span><span class="sr-only">, </span>{{ date(order.createdAt) }}</span>
+            <span class="num"><span class="sr-only">, </span>{{ plural(order.items?.length || 0, 'item') }}</span>
+            <span><span class="sr-only">, </span><span class="badge" :class="'b-' + orderState(order)">{{ stateLabel(orderState(order)) }}</span></span>
+            <span class="num"><span class="sr-only">, </span><template v-if="orderState(order) === 'partial' || orderState(order) === 'invoiced'"><span class="due-text">{{ money(order.balance ?? order.total) }}</span><span class="sr-only"> due</span></template><span v-else-if="orderState(order) === 'paid'" class="muted">Paid</span><span v-else class="muted" aria-hidden="true">—</span></span>
+            <span class="num"><span class="sr-only">, </span><span class="sr-only">total </span><b>{{ money(order.total) }}</b></span>
+          </button>
+        </div>
+        <div v-if="orders.length" class="list mobile-list">
           <button v-for="order in orders" :key="order.id" type="button" class="row-item" :disabled="controlsBusy" @click="selectOrder(order.id)">
             <span class="row"><span class="ono">{{ orderCode(order.id) }}<small v-if="order.invoiceNumber"> · {{ order.invoiceNumber }}</small></span><span class="badge" :class="'b-' + orderState(order)">{{ stateLabel(orderState(order)) }}</span></span>
             <span class="row"><span class="meta">{{ date(order.createdAt) }} · {{ plural(order.items?.length || 0, 'item') }}</span><span class="right-col"><span v-if="orderState(order) === 'partial' || orderState(order) === 'invoiced'" class="due">{{ money(order.balance ?? order.total) }} due</span><span class="amt">{{ money(order.total) }}</span></span></span>

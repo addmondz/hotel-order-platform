@@ -407,7 +407,12 @@ td small { display: block; color: var(--muted); margin-top: 3px; }
   .topbar { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 4px; height: 52px; padding: 0 8px 0 20px; transition: background-color .2s, box-shadow .2s; }
   .topbar.with-back { padding-left: 6px; }
   .topbar .mini { flex: 1; min-width: 0; font-size: 16px; font-weight: 600; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; transform: translateY(4px); transition: opacity .2s, transform .2s; }
-  .topbar:not(.with-back) .mini { padding-left: 44px; }
+  .topbar:not(.with-back) .mini { position: absolute; left: 0; right: 0; top: 0; height: 52px; line-height: 52px; padding: 0 104px; pointer-events: none; }
+  .topbar .acts { margin-left: auto; }
+  .topbar-brand { display: flex; align-items: center; gap: 8px; flex: none; min-height: 44px; font-size: 16px; font-weight: 700; letter-spacing: .01em; color: var(--text); }
+  .topbar-brand .brand-symbol { width: 28px; height: 28px; border-radius: 8px; font-size: 16px; background: #0f4c45; color: #fff; }
+  .topbar-brand .wm { transition: opacity .2s; }
+  .topbar.scrolled .topbar-brand .wm { opacity: 0; }
   .topbar .acts { display: flex; justify-content: flex-end; min-width: 44px; }
   .topbar.scrolled { background: var(--head); backdrop-filter: blur(20px) saturate(180%); -webkit-backdrop-filter: blur(20px) saturate(180%); box-shadow: 0 .5px 0 var(--hair); }
   .topbar.scrolled .mini { opacity: 1; transform: none; }
@@ -545,3 +550,55 @@ td small { display: block; color: var(--muted); margin-top: 3px; }
   .segmented { max-width: none; background: var(--group); }
   .segmented label:has(input:checked) { background: var(--bg); }
 }
+
+/* ---------- desktop tables (640px and up; phones keep the row lists) ---------- */
+.muted { color: var(--muted); }
+.dtable .sub { font-size: 12px; color: var(--muted); }
+@media (min-width: 640px) {
+  .mobile-list { display: none !important; }
+  .list-panel { overflow: clip; }
+  .dtable { display: block; font-size: 14px; }
+  .thead, .trow { display: grid; grid-template-columns: var(--cols); align-items: stretch; }
+  .thead > span, .trow > span { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 2px; min-width: 0; padding: 10px 16px; }
+  .thead > span + span, .trow > span + span { box-shadow: inset 1px 0 0 var(--hair); }
+  .thead { position: sticky; top: 0; z-index: 5; min-height: 40px; background: var(--group); border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+  .thead > span { padding-top: 0; padding-bottom: 0; white-space: nowrap; }
+  .trow { position: relative; width: 100%; min-height: 56px; padding: 0; border: 0; border-bottom: 1px solid var(--hair); border-radius: 0; background: transparent; color: var(--text); font-size: 14px; text-align: left; transition: background-color .15s; }
+  .trow:last-child { border-bottom: 0; }
+  .trow:has(+ .trow.cont) { border-bottom-color: transparent; }
+  button.trow { cursor: pointer; }
+  button.trow:hover:not(:disabled) { background: var(--press); }
+  button.trow:active:not(:disabled) { background: var(--group); }
+  button.trow:disabled { opacity: 1; cursor: progress; }
+  button.trow:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; z-index: 1; }
+  .trow b { font-weight: 600; }
+  .trow .ono { font-size: 14px; font-weight: 700; }
+  .trow .sub { font-size: 12px; color: var(--muted); }
+  .trow .ell { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .trow .stacked > span:not(.sr-only) { display: block; line-height: 1.6; }
+  .thead > .num, .trow > .num { align-items: flex-end; text-align: right; font-variant-numeric: tabular-nums; }
+  .trow > .num { white-space: nowrap; }
+  .trow .chev-cell { align-items: center; color: var(--muted); }
+  .trow .add-btn { min-height: 44px; }
+  .trow .row-actions { justify-content: flex-end; }
+  .t-orders { --cols: minmax(100px, .8fr) minmax(170px, 2fr) minmax(110px, 1fr) minmax(140px, 1fr) minmax(120px, 1fr) minmax(110px, 1fr); }
+  .t-invoices { --cols: minmax(120px, 1fr) 90px minmax(150px, 2fr) 120px 140px 120px 110px; }
+  .t-customers { --cols: minmax(170px, 1.4fr) minmax(140px, 1fr) minmax(180px, 2fr) 48px; }
+  .t-products { --cols: minmax(170px, 2fr) minmax(110px, 1fr) minmax(80px, .8fr) 110px 130px 110px; }
+  .t-catalog { --cols: minmax(170px, 2fr) minmax(110px, 1fr) minmax(80px, .8fr) 110px 170px; }
+  .t-myorders { --cols: 90px minmax(120px, 1fr) 120px 90px 140px 120px 110px; }
+  .t-prices { --cols: minmax(170px, 2fr) minmax(80px, 1fr) 120px 140px 180px; }
+  .t-payments { --cols: 130px minmax(130px, 2fr) minmax(110px, 1fr) 110px 150px; }
+  .panel .dtable { margin: 0 0 4px; border: 1px solid var(--line); border-radius: var(--r-m); overflow: clip; }
+  .panel .dtable .thead { position: static; }
+}
+/* Narrow desktops / tablets: let wide tables scroll sideways instead of squeezing (header no longer sticks). */
+@media (min-width: 640px) and (max-width: 1279.98px) {
+  .dtable { overflow-x: auto; }
+  .dtable > .thead, .dtable > .trow { min-width: 760px; }
+  .dtable .thead { position: static; }
+}
+/* Payment history rows: same height with or without a receipt; Receipt link has a 44px hit area that doesn't grow the row. */
+.payment-history .row-item { min-height: 76px; }
+.payment-history .row-item .row { min-height: 22px; }
+.payment-history .row-item .text-button { display: inline-flex; align-items: center; min-height: 44px; margin: -11px -10px -11px 0; padding: 0 10px; }

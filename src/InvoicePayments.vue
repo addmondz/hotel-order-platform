@@ -133,7 +133,17 @@ async function save() {
       <button v-if="summary.balance > 0" type="button" class="primary block" :disabled="loading || cannotConfirm" @click="begin"><Icon name="wallet" /> Record payment</button>
 
       <h3>Payment history</h3>
-      <div v-if="summary.payments.length" class="list payment-history">
+      <div v-if="summary.payments.length" class="dtable desktop-only t-payments">
+        <div class="thead" aria-hidden="true"><span>Date received</span><span>Reference</span><span>Recorded by</span><span class="num">Amount</span><span class="num">Receipt</span></div>
+        <div v-for="p in summary.payments" :key="p.id" class="trow static">
+          <span>{{ formatDay(p.paidOn) }}</span>
+          <span><span class="sr-only">, </span><span class="ell" :class="{ muted: !p.reference }">{{ p.reference || 'No reference' }}</span></span>
+          <span><span class="sr-only">, </span>{{ p.recordedBy || '—' }}</span>
+          <span class="num"><span class="sr-only">, </span><b>{{ money(p.amount) }}</b></span>
+          <span class="num"><a v-if="p.receiptUrl" class="text-button" :href="p.receiptUrl" target="_blank" rel="noopener noreferrer" :aria-label="'View receipt for ' + formatDay(p.paidOn) + ' payment (opens in a new tab)'">View receipt</a><span v-else class="muted">None</span></span>
+        </div>
+      </div>
+      <div v-if="summary.payments.length" class="list payment-history mobile-list">
         <div v-for="p in summary.payments" :key="p.id" class="row-item static">
           <span class="row"><span class="pname">{{ formatDay(p.paidOn) }}</span><span class="amt">{{ money(p.amount) }}</span></span>
           <span class="row"><span class="meta">{{ p.reference || 'No reference' }} · {{ p.recordedBy || '—' }}</span>
