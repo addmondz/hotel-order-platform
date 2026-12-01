@@ -1,12 +1,13 @@
+import { locale, t } from './i18n'
 async function parse(res) {
   if (res.status === 204) return null
   const raw = await res.text()
   let data
   if (raw) {
-    try { data = JSON.parse(raw) } catch { throw new Error('OrderDesk could not read the server response.') }
+    try { data = JSON.parse(raw) } catch { throw new Error(t('OrderDesk could not read the server response.')) }
   }
   if (!res.ok) {
-    const e = new Error(data?.error?.message || data?.message || (typeof data?.error === 'string' ? data.error : 'Something went wrong. Please try again.'))
+    const e = new Error(data?.error?.message || data?.message || (typeof data?.error === 'string' ? data.error : t('Something went wrong. Please try again.')))
     e.status = res.status
     throw e
   }
@@ -14,7 +15,7 @@ async function parse(res) {
 }
 
 export async function api(path, method = 'GET', body) {
-  const headers = { Accept: 'application/json' }
+  const headers = { Accept: 'application/json', 'X-Locale': locale.value }
   if (method !== 'GET') {
     const csrf = await fetch('/api/csrf', { credentials: 'same-origin', headers, cache: 'no-store' })
     headers['X-CSRF-TOKEN'] = (await parse(csrf)).token
