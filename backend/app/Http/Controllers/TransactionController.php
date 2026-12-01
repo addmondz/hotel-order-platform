@@ -29,6 +29,9 @@ class TransactionController extends Controller
 
     private function transactions(Request $request, int $customerId, bool $isStaff): JsonResponse
     {
+        $this->rejectListParams($request);
+        // Statements are monthly; a date range is not supported, so it is refused rather than ignored.
+        abort_if($request->query->has('from') || $request->query->has('to'), 422, __('Choose a month in YYYY-MM format.'));
         $month = $request->query('month', now(BusinessTime::zone())->format('Y-m'));
         abort_unless(is_string($month) && preg_match('/\A[1-9][0-9]{3}-(0[1-9]|1[0-2])\z/', $month) && $month < '9999-12',
             422, __('Choose a month in YYYY-MM format.'));
@@ -42,7 +45,7 @@ class TransactionController extends Controller
         $payload = DB::transaction(function () use ($customerId, $isStaff, $month, $startDate, $endDate, $startUtc, $endUtc) {
             $invoices = DB::table('orders')->where('customer_id', $customerId)->where('status', 'invoiced');
             $payments = DB::table('invoice_payments as payments')->join('orders', 'orders.id', '=', 'payments.order_id')
-                ->where('orders.customer_id', $customerId)->where('orders.status', 'invoiced');
+                ->where('orders.customer_id', $customerId)->where('orders.status', 'invoiced')->whereNull('payments.voided_at');
 
             $opening = (int) (clone $invoices)->where('issued_at', '<', $startUtc)->sum('total')
                 - (int) (clone $payments)->where('payments.paid_on', '<', $startDate)->sum('payments.amount');

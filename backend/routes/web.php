@@ -13,7 +13,8 @@ $spa = function () {
     $path = public_path('dist/index.html');
     abort_unless(is_file($path), 503, 'Build the Vue workspace with npm run build before opening the app.');
 
-    return response()->file($path, ['Cache-Control' => 'no-cache']);
+    // Served as a string (not a file response) so SecurityHeaders can hash its inline script for the CSP.
+    return response((string) file_get_contents($path), 200, ['Content-Type' => 'text/html; charset=utf-8', 'Cache-Control' => 'no-cache']);
 };
 foreach ([
     '/',
@@ -89,8 +90,10 @@ Route::prefix('api')->group(function () {
         Route::get('/orders/{id}/history', [OrderDeskController::class, 'orderHistory'])->whereNumber('id');
         Route::post('/orders/{id}/invoice', [OrderDeskController::class, 'invoiceOrder'])->whereNumber('id');
         Route::post('/orders/{id}/cancel', [OrderDeskController::class, 'cancelOrder'])->whereNumber('id');
+        Route::post('/orders/{id}/void', [OrderDeskController::class, 'voidInvoice'])->whereNumber('id');
         Route::get('/orders/{id}/payments', [PaymentController::class, 'index'])->whereNumber('id');
         Route::post('/orders/{id}/payments', [PaymentController::class, 'store'])->whereNumber('id');
+        Route::post('/orders/{id}/payments/{payment}/void', [PaymentController::class, 'void'])->whereNumber('id');
         Route::get('/orders/{id}/payments/{payment}/receipt', [PaymentController::class, 'receipt'])
             ->whereNumber(['id', 'payment'])->name('invoice-payments.receipt');
     });

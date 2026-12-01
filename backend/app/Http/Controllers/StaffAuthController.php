@@ -55,12 +55,14 @@ class StaffAuthController extends Controller
                 ->header('Retry-After', (string) $retryAfter);
         }
 
-        RateLimiter::hit($account, 900);
-        RateLimiter::hit($network, 900);
         if (! Auth::attemptWhen(
             ['username' => $username, 'password' => $input['password']],
             fn (User $user): bool => $hotel === null || $user->isHotel() === $hotel,
         )) {
+            // Only failures count: a busy office or hotel NAT signing in correctly is never locked out.
+            RateLimiter::hit($account, 900);
+            RateLimiter::hit($network, 900);
+
             return response()->json(['error' => __('Invalid username or password.')], 401);
         }
 
