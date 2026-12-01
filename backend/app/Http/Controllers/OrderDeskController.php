@@ -251,7 +251,27 @@ class OrderDeskController extends Controller
             ->join('users as creator', 'creator.id', '=', 'orders.created_by')
             ->join('users as editor', 'editor.id', '=', 'orders.updated_by')
             ->leftJoin('users as issuer', 'issuer.id', '=', 'orders.issued_by')
-            ->select(['orders.*', 'creator.username as created_username', 'editor.username as updated_username', 'issuer.username as issued_username']);
+            ->select(['orders.*', 'creator.username as created_username', 'editor.username as updated_username', 'issuer.username as issued_username'])
+            ->selectSub(self::paidCentsQuery(), 'paid_cents');
+    }
+
+    /** Sum of recorded invoice payments (in cents) for the outer `orders` row. */
+    public static function paidCentsQuery()
+    {
+        return DB::table('invoice_payments')->selectRaw('COALESCE(SUM(amount), 0)')->whereColumn('invoice_payments.order_id', 'orders.id');
+    }
+
+    /** Payment fields shared by staff and portal order payloads. */
+    public static function paymentFields(object $record): array
+    {
+        $paid = (int) ($record->paid_cents ?? 0);
+        $invoiced = $record->status === 'invoiced';
+
+        return [
+            'paidTotal' => $paid / 100,
+            'balance' => $invoiced ? max(0, (int) $record->total - $paid) / 100 : null,
+            'paymentStatus' => $invoiced ? ((int) $record->total - $paid <= 0 ? 'paid' : ($paid > 0 ? 'partially_paid' : 'unpaid')) : null,
+        ];
     }
 
     private function isoDate(?string $value): ?string
@@ -278,7 +298,7 @@ class OrderDeskController extends Controller
             'createdBy' => $record->created_username,
             'updatedBy' => $record->updated_username,
             'issuedBy' => $record->issued_username,
-        ];
+        ] + self::paymentFields($record);
         if ($includeItems) {
             $result['items'] = DB::table('order_items')->where('order_id', $record->id)->orderBy('position')->get()->map(fn ($line) => [
                 'productId' => (int) $line->product_id,

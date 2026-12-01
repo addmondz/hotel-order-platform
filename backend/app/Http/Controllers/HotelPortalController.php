@@ -75,7 +75,8 @@ class HotelPortalController extends Controller
     private function query(int $hotelId): Builder
     {
         return DB::table('orders')->where('customer_id', $hotelId)
-            ->select(['id', 'customer_id', 'customer_name', 'status', 'source', 'portal_notes', 'total', 'invoice_number', 'issued_at', 'created_at', 'updated_at']);
+            ->select(['id', 'customer_id', 'customer_name', 'status', 'source', 'portal_notes', 'total', 'invoice_number', 'issued_at', 'created_at', 'updated_at'])
+            ->selectSub(OrderDeskController::paidCentsQuery(), 'paid_cents');
     }
 
     private function find(int $hotelId, string|int $id): array
@@ -109,6 +110,7 @@ class HotelPortalController extends Controller
             'issuedAt' => $this->isoDate($order->issued_at),
             'createdAt' => $this->isoDate($order->created_at),
             'updatedAt' => $this->isoDate($order->updated_at),
+        ] + OrderDeskController::paymentFields($order) + [
             'items' => $items->map(fn ($line) => [
                 'productId' => (int) $line->product_id,
                 'productName' => $line->product_name,

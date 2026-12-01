@@ -138,6 +138,26 @@ class PaymentTest extends TestCase
         $this->assertSame([], Storage::disk('local')->allFiles());
     }
 
+    public function test_order_lists_include_payment_totals_and_derived_payment_status(): void
+    {
+        $staff = $this->staff();
+        $invoice = $this->order($staff, total: 10000);
+        $open = $this->order($staff, status: 'open', total: 4200);
+
+        $this->actingAs($staff)->post("/api/orders/{$invoice}/payments", $this->input(['amount' => '25.00']), ['Accept' => 'application/json'])->assertCreated();
+
+        $orders = collect($this->getJson('/api/orders')->assertOk()->json())->keyBy('id');
+        $this->assertSame(25, $orders[$invoice]['paidTotal']);
+        $this->assertSame(75, $orders[$invoice]['balance']);
+        $this->assertSame('partially_paid', $orders[$invoice]['paymentStatus']);
+        $this->assertSame(0, $orders[$open]['paidTotal']);
+        $this->assertNull($orders[$open]['balance']);
+        $this->assertNull($orders[$open]['paymentStatus']);
+
+        $this->post("/api/orders/{$invoice}/payments", $this->input(['amount' => '75.00']), ['Accept' => 'application/json'])->assertCreated();
+        $this->getJson("/api/orders/{$invoice}")->assertOk()->assertJsonPath('balance', 0)->assertJsonPath('paymentStatus', 'paid');
+    }
+
     private function png(): UploadedFile
     {
         return UploadedFile::fake()->createWithContent('receipt.png', base64_decode(self::PNG));
