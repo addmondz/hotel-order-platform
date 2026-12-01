@@ -14,7 +14,7 @@ class PaymentTest extends TestCase
 {
     use RefreshDatabase;
 
-    private const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/P14AAAAASUVORK5CYII=';
+    private const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAACXBIWXMAAA7EAAAOxAGVKw4bAAAAC0lEQVQImWNgQAYAAA4AAbGa6gYAAAAASUVORK5CYII=';
 
     protected function setUp(): void
     {
@@ -105,7 +105,9 @@ class PaymentTest extends TestCase
             ->assertHeader('Cross-Origin-Resource-Policy', 'same-origin');
         $this->assertStringContainsString('private', $sameInvoice->headers->get('Cache-Control'));
         $this->assertStringContainsString('no-store', $sameInvoice->headers->get('Cache-Control'));
-        $this->assertSame(base64_decode(self::PNG), $sameInvoice->streamedContent());
+        // Stored re-encoded: still the same 2×2 PNG, not the uploaded bytes.
+        $served = getimagesizefromstring($sameInvoice->streamedContent());
+        $this->assertSame([2, 2, 'image/png'], [$served[0], $served[1], $served['mime']]);
         $this->get("/api/orders/{$other}/payments/{$receiptId}/receipt")->assertNotFound();
         $this->assertContains($this->get("/storage/{$savedPath}")->getStatusCode(), [403, 404]);
         $this->app['auth']->forgetGuards();

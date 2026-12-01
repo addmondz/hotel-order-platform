@@ -27,7 +27,7 @@ class OrderEditAfterInvoiceTest extends TestCase
         $today = now('Asia/Jakarta')->toDateString();
 
         // Unpaid invoice: change quantity, price, lines, customer and notes.
-        $edited = $this->putJson("/api/orders/{$order['id']}", [
+        $edited = $this->putOrder("/api/orders/{$order['id']}", [
             'customerId' => $other, 'notes' => 'Tambah 2 pcs', 'revision' => $invoiced['revision'],
             'items' => [['quantity' => 4] + $line, ['productId' => $product, 'unit' => 'lusin', 'quantity' => 1, 'unitPrice' => 450000]],
         ])->assertOk()->json();
@@ -40,7 +40,7 @@ class OrderEditAfterInvoiceTest extends TestCase
 
         // Partly paid, then edited down: balance follows the new total.
         $this->postJson("/api/orders/{$order['id']}/payments", ['amount' => '200000', 'paidOn' => $today])->assertCreated();
-        $partly = $this->putJson("/api/orders/{$order['id']}", ['customerId' => $other, 'items' => [['quantity' => 6] + $line]])->assertOk()->json();
+        $partly = $this->putOrder("/api/orders/{$order['id']}", ['customerId' => $other, 'items' => [['quantity' => 6] + $line]])->assertOk()->json();
         $this->assertSame(255000, $partly['total']);
         $this->assertSame(200000, $partly['paidTotal']);
         $this->assertSame(55000, $partly['balance']);
@@ -50,13 +50,13 @@ class OrderEditAfterInvoiceTest extends TestCase
         // Paid in full, then edited up: it becomes partly paid again with the new balance.
         $this->postJson("/api/orders/{$order['id']}/payments", ['amount' => '55000', 'paidOn' => $today])->assertCreated();
         $this->getJson("/api/orders/{$order['id']}")->assertJsonPath('paymentStatus', 'paid')->assertJsonPath('balance', 0);
-        $up = $this->putJson("/api/orders/{$order['id']}", ['customerId' => $other, 'items' => [['quantity' => 7] + $line]])->assertOk()->json();
+        $up = $this->putOrder("/api/orders/{$order['id']}", ['customerId' => $other, 'items' => [['quantity' => 7] + $line]])->assertOk()->json();
         $this->assertSame(297500, $up['total']);
         $this->assertSame(42500, $up['balance']);
         $this->assertSame('partially_paid', $up['paymentStatus']);
 
         // Edited below what was paid: paid, no balance due, and the overpayment is shown as credit.
-        $down = $this->putJson("/api/orders/{$order['id']}", ['customerId' => $other, 'items' => [['quantity' => 1] + $line]])->assertOk()->json();
+        $down = $this->putOrder("/api/orders/{$order['id']}", ['customerId' => $other, 'items' => [['quantity' => 1] + $line]])->assertOk()->json();
         $this->assertSame(0, $down['balance']);
         $this->assertSame(212500, $down['overpaid']);
         $this->assertNotNull($down['revisedAt']);
@@ -66,9 +66,9 @@ class OrderEditAfterInvoiceTest extends TestCase
             ->assertJsonPath('balance', 0)->assertJsonPath('overpaid', 212500)->assertJsonPath('status', 'paid');
 
         // Payments belong to the hotel that paid: the customer can no longer change (M1).
-        $this->putJson("/api/orders/{$order['id']}", ['customerId' => $hotel, 'items' => [['quantity' => 1] + $line]])->assertStatus(409)
+        $this->putOrder("/api/orders/{$order['id']}", ['customerId' => $hotel, 'items' => [['quantity' => 1] + $line]])->assertStatus(409)
             ->assertJsonPath('message', 'This order has payments recorded, so it can’t be moved to a different hotel.');
-        $this->withHeader('X-Locale', 'id')->putJson("/api/orders/{$order['id']}", ['customerId' => $hotel, 'items' => [['quantity' => 1] + $line]])->assertStatus(409)
+        $this->withHeader('X-Locale', 'id')->putOrder("/api/orders/{$order['id']}", ['customerId' => $hotel, 'items' => [['quantity' => 1] + $line]])->assertStatus(409)
             ->assertJsonPath('message', 'Pesanan ini sudah memiliki pembayaran, jadi tidak bisa dipindahkan ke hotel lain.');
         $this->withHeader('X-Locale', 'en');
         $this->assertSame($other, (int) DB::table('orders')->where('id', $order['id'])->value('customer_id'));
@@ -107,7 +107,7 @@ class OrderEditAfterInvoiceTest extends TestCase
         $line = ['productId' => $product, 'unit' => 'pcs', 'quantity' => 1];
         $order = $this->postJson('/api/orders', ['customerId' => $hotel, 'items' => [$line]])->assertCreated()->json();
         $this->post("/api/orders/{$order['id']}/invoice", [], ['Accept' => 'application/json'])->assertOk();
-        $this->putJson("/api/orders/{$order['id']}", ['customerId' => $other, 'notes' => 'ok', 'items' => [$line]])->assertOk()->assertJsonPath('customerName', 'Villa Kemuning Bali');
+        $this->putOrder("/api/orders/{$order['id']}", ['customerId' => $other, 'notes' => 'ok', 'items' => [$line]])->assertOk()->assertJsonPath('customerName', 'Villa Kemuning Bali');
 
         foreach (['limit[]=1', 'limit=5&offset[]=1', 'limit=5&q[]=a', 'limit=5&status[]=open', 'limit=5&from[]=2026-01-01', 'to[]=x'] as $query) {
             $this->getJson('/api/orders?'.$query)->assertStatus(422);
@@ -159,9 +159,9 @@ class OrderEditAfterInvoiceTest extends TestCase
 
         $open = $this->postJson('/api/orders', ['customerId' => $hotel, 'items' => [$line]])->assertCreated()->json();
         $this->post("/api/orders/{$open['id']}/cancel", [], ['Accept' => 'application/json'])->assertOk();
-        $this->putJson("/api/orders/{$open['id']}", ['customerId' => $hotel, 'items' => [$line]])
+        $this->putOrder("/api/orders/{$open['id']}", ['customerId' => $hotel, 'items' => [$line]])
             ->assertStatus(409)->assertJsonPath('message', 'This order has been cancelled and can’t be edited.');
-        $this->withHeader('X-Locale', 'id')->putJson("/api/orders/{$open['id']}", ['customerId' => $hotel, 'items' => [$line]])
+        $this->withHeader('X-Locale', 'id')->putOrder("/api/orders/{$open['id']}", ['customerId' => $hotel, 'items' => [$line]])
             ->assertStatus(409)->assertJsonPath('message', 'Pesanan ini sudah dibatalkan dan tidak bisa diubah.');
         $this->post("/api/orders/{$open['id']}/invoice", [], ['Accept' => 'application/json'])->assertStatus(409);
         $this->putJson('/api/orders/999999', [])->assertNotFound();
@@ -309,11 +309,11 @@ class OrderEditAfterInvoiceTest extends TestCase
         $order = $this->postJson('/api/orders', ['customerId' => $hotel, 'items' => [['productId' => $product, 'unit' => 'kg', 'quantity' => 2.5]]])->assertCreated()->json();
         $this->assertSame(30863, $order['total']); // whole rupiah, half up
         $this->putJson('/api/settings', ['currency' => 'MYR'])->assertOk();
-        $resent = $this->putJson("/api/orders/{$order['id']}", ['customerId' => $hotel, 'items' => [['productId' => $product, 'unit' => 'kg', 'quantity' => 2.5, 'unitPrice' => 12345]]])->assertOk()->json();
+        $resent = $this->putOrder("/api/orders/{$order['id']}", ['customerId' => $hotel, 'items' => [['productId' => $product, 'unit' => 'kg', 'quantity' => 2.5, 'unitPrice' => 12345]]])->assertOk()->json();
         $this->assertSame(30863, $resent['total']);
         $this->assertSame([], DB::table('order_events')->where('order_id', $order['id'])->where('action', 'edited')->get()->map(fn ($e) => json_decode($e->details, true))->first());
         // A real change in MYR is rounded to the sen.
-        $changed = $this->putJson("/api/orders/{$order['id']}", ['customerId' => $hotel, 'items' => [['productId' => $product, 'unit' => 'kg', 'quantity' => 2.4, 'unitPrice' => 12345]]])->assertOk()->json();
+        $changed = $this->putOrder("/api/orders/{$order['id']}", ['customerId' => $hotel, 'items' => [['productId' => $product, 'unit' => 'kg', 'quantity' => 2.4, 'unitPrice' => 12345]]])->assertOk()->json();
         $this->assertSame(29628, $changed['total']);
     }
 

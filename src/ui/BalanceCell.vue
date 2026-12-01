@@ -16,7 +16,7 @@ const info = computed(() => balanceInfo(props.order))
     <template v-else><span class="muted" aria-hidden="true">—</span><span class="sr-only">{{ t('None') }}</span></template>
   </template>
   <template v-else>
-    <span v-if="info.kind === 'due'" class="sub only-narrow">{{ t('Due') }} <span class="due">{{ money(info.amount) }}</span></span>
-    <span v-else-if="info.kind === 'credit'" class="sub only-narrow credit" :title="t('Overpaid {amount}', { amount: money(info.amount) })">{{ t('Over {amount}', { amount: money(info.amount) }) }}</span>
+    <span v-if="info.kind === 'due'" class="sub sub-amount only-narrow" :title="t('Due') + ' ' + money(info.amount)">{{ t('Due') }} <span class="due">{{ money(info.amount) }}</span></span>
+    <span v-else-if="info.kind === 'credit'" class="sub sub-amount only-narrow credit" :title="t('Overpaid {amount}', { amount: money(info.amount) })">{{ t('Over {amount}', { amount: money(info.amount) }) }}</span>
   </template>
 </template>
