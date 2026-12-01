@@ -12,13 +12,21 @@ ARG VITE_SUPPLIER_CONTACT
 RUN npm run build
 
 FROM php:8.4-apache-bookworm AS php-runtime
-RUN docker-php-ext-install -j"$(nproc)" pdo_mysql opcache \
-    && a2enmod rewrite \
+# intl: locale-aware formatting used by Laravel helpers; gd + exif: receipt images are re-encoded on upload.
+# Runtime libraries are installed explicitly so the -dev packages can be removed after the build.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libicu72 libpng16-16 libjpeg62-turbo libwebp7 \
+        libicu-dev libpng-dev libjpeg62-turbo-dev libwebp-dev \
+    && docker-php-ext-configure gd --with-jpeg --with-webp \
+    && docker-php-ext-install -j"$(nproc)" pdo_mysql opcache intl gd exif \
+    && apt-get purge -y libicu-dev libpng-dev libjpeg62-turbo-dev libwebp-dev \
+    && apt-get autoremove -y && rm -rf /var/lib/apt/lists/* \
+    && a2enmod rewrite headers \
     && cp "$PHP_INI_DIR/php.ini-production" "$PHP_INI_DIR/php.ini"
 COPY deploy/orderdesk.ini /usr/local/etc/php/conf.d/99-orderdesk.ini
 COPY deploy/apache.conf /etc/apache2/sites-available/000-default.conf
-COPY deploy/apache-runtime.conf /etc/apache2/conf-available/orderdesk.conf
-RUN a2enconf orderdesk
+COPY deploy/apache-runtime.conf /etc/apache2/conf-available/zz-orderdesk.conf
+RUN a2enconf zz-orderdesk
 WORKDIR /app/backend
 
 FROM php-runtime AS backend
