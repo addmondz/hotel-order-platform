@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Models\User;
+use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
@@ -95,7 +96,7 @@ class DemoSeeder extends Seeder
             foreach (self::PRODUCTS as [$sku, $name, $units]) {
                 $id = DB::table('products')->insertGetId(['sku' => $sku, 'name' => $name, 'active' => true]);
                 foreach ($units as [$unit, $price]) {
-                    $unitId = DB::table('product_units')->insertGetId(['product_id' => $id, 'unit' => $unit, 'price' => $price]);
+                    $unitId = DB::table('product_units')->insertGetId(['product_id' => $id, 'unit' => $unit, 'price' => $price * Money::SCALE]);
                     $products[] = ['id' => $id, 'unit_id' => $unitId, 'name' => $name, 'unit' => $unit, 'price' => $price];
                 }
             }
@@ -111,7 +112,7 @@ class DemoSeeder extends Seeder
                     $p = $products[$k];
                     $price = (int) (round($p['price'] * (100 - 5 - ($i % 6)) / 100 / 500) * 500);
                     $prices[$customer['id']][$p['unit_id']] = $price;
-                    DB::table('customer_prices')->insertOrIgnore(['customer_id' => $customer['id'], 'product_unit_id' => $p['unit_id'], 'price' => $price]);
+                    DB::table('customer_prices')->insertOrIgnore(['customer_id' => $customer['id'], 'product_unit_id' => $p['unit_id'], 'price' => $price * Money::SCALE]);
                 }
             }
 
@@ -148,8 +149,8 @@ class DemoSeeder extends Seeder
                     $price = $prices[$customer['id']][$p['unit_id']] ?? $p['price'];
                     $lines[] = [
                         'position' => count($lines), 'product_id' => $p['id'], 'product_name' => $p['name'],
-                        'unit' => $p['unit'], 'quantity' => $qty * 1000, 'unit_price' => $price,
-                        'line_total' => $qty * $price,
+                        'unit' => $p['unit'], 'quantity' => $qty * 1000, 'unit_price' => $price * Money::SCALE,
+                        'line_total' => $qty * $price * Money::SCALE,
                     ];
                 }
                 $id = $this->createOrder($owner->id, $portal ? ($qa[$customer['name']] ?? $owner->id) : $owner->id, $customer, $state, $lines, $at, $portal, $n);
@@ -220,6 +221,7 @@ class DemoSeeder extends Seeder
             'invoice_number' => sprintf('INV-%06d', $id), 'issued_at' => $issued, 'issued_by' => $ownerId, 'updated_at' => $issued,
         ]);
 
+        $total = intdiv($total, Money::SCALE); // payment amounts below are worked out in whole rupiah
         $payments = match ($state) {
             'paid' => $n % 3 === 0 ? [intdiv($total, 2000) * 1000, $total - intdiv($total, 2000) * 1000] : [$total],
             'partial' => [max(1000, intdiv($total * (30 + ($n * 7) % 41), 100_000) * 1000)],
@@ -234,7 +236,7 @@ class DemoSeeder extends Seeder
             }
             $day = $paidOn->addDays(3 + $i * 9 + $n % 5)->toDateString();
             DB::table('invoice_payments')->insert([
-                'order_id' => $id, 'amount' => $amount, 'paid_on' => min($day, $today),
+                'order_id' => $id, 'amount' => $amount * Money::SCALE, 'paid_on' => min($day, $today),
                 'reference' => 'TRF '.$banks[($n + $i) % 4].' '.str_pad((string) ((104729 * ($n + 3) + $i) % 1000000), 6, '0', STR_PAD_LEFT),
                 'recorded_by' => $ownerId, 'created_at' => $issued,
             ]);

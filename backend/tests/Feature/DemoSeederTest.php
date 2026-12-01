@@ -50,12 +50,12 @@ class DemoSeederTest extends TestCase
             $this->assertStringStartsWith('+62 ', $customer->phone);
         }
         foreach (DB::table('product_units')->get() as $unit) {
-            $this->assertSame(0, $unit->price % 500, 'Prices are whole rupiah, rounded to Rp 500.');
-            $this->assertGreaterThanOrEqual(15000, $unit->price);
+            $this->assertSame(0, $unit->price % 50000, 'Prices are whole rupiah (stored in hundredths), rounded to Rp 500.');
+            $this->assertGreaterThanOrEqual(1500000, $unit->price);
         }
         $towel = DB::table('product_units')->join('products', 'products.id', '=', 'product_units.product_id')
             ->where('products.sku', 'HDK-MANDI-70')->where('unit', 'pcs')->value('price');
-        $this->assertTrue($towel >= 25000 && $towel <= 85000);
+        $this->assertTrue($towel >= 2500000 && $towel <= 8500000);
 
         $this->actingAs($owner);
         $summary = $this->getJson('/api/orders/summary')->assertOk()->json();
