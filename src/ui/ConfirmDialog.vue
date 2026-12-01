@@ -1,8 +1,9 @@
 <script setup>
+import { t } from '../i18n'
 import { nextTick, ref, useId, watch } from 'vue'
 import Icon from '../Icon.vue'
 
-const props = defineProps({ open: Boolean, title: String, message: String, confirmLabel: { type: String, default: 'Confirm' }, cancelLabel: { type: String, default: 'Keep it' }, danger: Boolean, busy: Boolean })
+const props = defineProps({ open: Boolean, title: String, message: String, confirmLabel: String, cancelLabel: String, danger: Boolean, busy: Boolean })
 const emit = defineEmits(['confirm', 'cancel'])
 const id = useId()
 const cancelButton = ref(null)
@@ -26,8 +27,8 @@ function onKey(e) {
           <h2 :id="id">{{ title }}</h2>
           <p :id="id + '-d'">{{ message }}</p>
           <div class="dialog-actions">
-            <button :class="danger ? 'danger' : 'primary'" class="block" type="button" :disabled="busy" @click="emit('confirm')">{{ confirmLabel }}</button>
-            <button ref="cancelButton" class="secondary block" type="button" :disabled="busy" @click="emit('cancel')">{{ cancelLabel }}</button>
+            <button :class="danger ? 'danger' : 'primary'" class="block" type="button" :disabled="busy" @click="emit('confirm')">{{ confirmLabel || t('Confirm') }}</button>
+            <button ref="cancelButton" class="secondary block" type="button" :disabled="busy" @click="emit('cancel')">{{ cancelLabel || t('Keep it') }}</button>
           </div>
         </section>
       </div>

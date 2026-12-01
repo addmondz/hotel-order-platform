@@ -1,4 +1,5 @@
 <script setup>
+import { t } from '../i18n'
 import { nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import Icon from '../Icon.vue'
 
@@ -44,7 +45,7 @@ onBeforeUnmount(() => document.documentElement.classList.remove('sheet-lock'))
           <div class="grab" aria-hidden="true"></div>
           <header class="sheet-head">
             <h2 :id="id">{{ title }}</h2>
-            <button class="icon-button filled" type="button" aria-label="Close" :disabled="busy" @click="close"><Icon name="close" /></button>
+            <button class="icon-button filled" type="button" :aria-label="t('Close')" :disabled="busy" @click="close"><Icon name="close" /></button>
           </header>
           <div class="sheet-body"><slot /></div>
           <footer v-if="$slots.footer" class="sheet-foot"><slot name="footer" /></footer>

@@ -1,8 +1,9 @@
 <script setup>
+import { t } from '../i18n'
 import { computed } from 'vue'
 import Icon from '../Icon.vue'
 
-// Floating frosted pill tab bar for phones. Icons only; labels are for screen readers.
+// Floating frosted tab bar for phones. Icons only; labels are for screen readers.
 const props = defineProps({ tabs: Array, current: String, disabled: Boolean, fab: String, fabLabel: String })
 const emit = defineEmits(['select', 'fab'])
 const index = computed(() => Math.max(0, props.tabs.findIndex(t => t.key === props.current)))
@@ -10,7 +11,7 @@ const index = computed(() => Math.max(0, props.tabs.findIndex(t => t.key === pro
 
 <template>
   <div class="tabbar-wrap" :class="{ 'with-fab': fab }">
-    <nav class="tabbar" aria-label="Main">
+    <nav class="tabbar" :aria-label="t('Main')">
       <div class="tabs" :style="{ '--n': tabs.length, '--i': index }">
         <span class="bubble" aria-hidden="true"></span>
         <button v-for="t in tabs" :key="t.key" class="tab" type="button" :aria-current="t.key === current ? 'page' : undefined" :disabled="disabled" @click="emit('select', t.key)">
