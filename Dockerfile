@@ -7,6 +7,7 @@ COPY src ./src
 # Optional public branding. Vite embeds these values in the browser bundle.
 ARG VITE_INVOICE_SELLER_NAME
 ARG VITE_INVOICE_SELLER_ADDRESS
+ARG VITE_SUPPLIER_CONTACT
 RUN npm run build
 
 FROM php:8.4-apache-bookworm AS php-runtime

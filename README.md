@@ -59,6 +59,10 @@ Hotels and hostels are customer records. No sample portal passwords are created;
 
 For frontend development, keep Laravel running on port 8000 and use `npm run dev` from the repo root. Optionally copy the **root** `.env.example` to `.env`, set the invoice seller details, and rebuild. Do not store secrets in frontend environment variables.
 
+## Interface
+
+The UI is mobile-first. Below 640px wide it uses a floating tab bar, full-width list rows, large titles that collapse into a sticky header, and bottom sheets for entering orders and recording payments. Wider screens keep the sidebar. Order lists show the payment state of each invoice (Invoiced, Partially paid, Paid) derived from recorded payments. The Inter typeface (SIL OFL, `public/fonts/OFL.txt`) is self-hosted as WOFF2. Dark mode follows the device setting.
+
 ## Workflow
 
 1. Add a customer and products. A hotel or hostel uses the same customer form. Set a base price in MYR for each sellable unit (for example piece, carton, or kg). Weight can use fractional quantities. Optionally record a manual stock count for each unit.
@@ -70,8 +74,8 @@ For frontend development, keep Laravel running on port 8000 and use `npm run dev
 ## Hotel owner portal and transaction history
 
 - **`/`**: Shared sign-in for hotel owners and staff. Accounts automatically open their own workspace after signing in. Staff can create one portal login per customer under **Customers → Edit → Customer portal access**. Share the chosen password privately; the app does not send credentials.
-- **`/customer`**: Hotel owner workspace. An owner can see and order from the active catalogue at their hotel's prices, view orders and invoices for their hotel, and check their own transaction history. No internal stock counts, staff-only payment receipts, or other hotels' records are visible.
-- **`/admin`**: Staff workspace. Staff can manage all customers and orders, issue invoices, record payments, and view the transaction history on a customer's account. Signed-out visitors use the shared sign-in at `/`; signed-in users visiting the other role's URL automatically return to their own workspace.
+- **`/customer`**: Hotel owner workspace (Catalog, Cart, My orders and Account tabs at `/customer/catalog`, `/customer/cart`, `/customer/orders` and `/customer/account`; `/customer/transactions` opens Account). An owner can see and order from the active catalogue at their hotel's prices, view orders and invoices for their hotel, and check their own transaction history. No internal stock counts, staff-only payment receipts, or other hotels' records are visible.
+- **`/admin`**: Staff workspace (Orders, Customers, Products, Invoices and More; `/admin/invoices` lists issued invoices by payment state). Staff can manage all customers and orders, issue invoices, record payments, and view the transaction history on a customer's account. Signed-out visitors use the shared sign-in at `/` and return to the page they asked for after signing in; signed-in users visiting the other role's URL automatically return to their own workspace.
 
 Each monthly history shows the opening balance, issued invoices, payments received, and closing balance. Invoice dates are shown in Malaysia time and payments use the date staff enter. Open orders are not amounts owed until invoiced.
 
