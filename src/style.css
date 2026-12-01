@@ -602,3 +602,27 @@ td small { display: block; color: var(--muted); margin-top: 3px; }
 .payment-history .row-item { min-height: 76px; }
 .payment-history .row-item .row { min-height: 22px; }
 .payment-history .row-item .text-button { display: inline-flex; align-items: center; min-height: 44px; margin: -11px -10px -11px 0; padding: 0 10px; }
+
+/* ---------- share sheet + lock note ---------- */
+.share-body { display: grid; gap: 6px; }
+.share-preview-label { font-size: 12px; font-weight: 600; color: var(--muted); }
+.share-preview { width: 100%; min-height: 200px; resize: vertical; padding: 12px 14px !important; border-radius: var(--r-m) !important; background: var(--group) !important; border: 1px solid var(--line) !important; font-size: 14px !important; line-height: 1.5; white-space: pre-wrap; color: var(--text); }
+.share-actions { display: grid; gap: 10px; }
+.share-actions a { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; text-decoration: none; }
+.share-actions .wa { background: #146c43; color: #fff; }
+.share-actions .wa:hover { background: #0f5a37; }
+:root[data-theme="dark"] .share-actions .wa { background: #177a4b; color: #fff; }
+.share-toast { min-height: 20px; margin: 8px 0 0; text-align: center; font-size: 14px; font-weight: 600; color: var(--accent); }
+.share-toast:empty { margin: 0; min-height: 0; }
+.lock-note { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; padding: 10px 14px; border-radius: var(--r-m); background: var(--group); color: var(--muted); font-size: 14px; }
+.lock-note .icon { flex: none; color: var(--text); }
+.lock-note strong { color: var(--text); font-weight: 600; }
+.share-block { margin: 0 0 14px; }
+@media (max-width: 639.98px) {
+  .lock-note, .share-block { margin: 0 16px 14px; }
+}
+
+/* Mobile: breathing room between the logo row and the large title (only where the logo shows). */
+@media (max-width: 639.98px) {
+  .topbar:not(.with-back) + .page-head { margin-top: 20px; }
+}
