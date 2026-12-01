@@ -6,7 +6,7 @@ import TransactionHistory from './TransactionHistory.vue'
 import TabBar from './ui/TabBar.vue'
 import { useScrolled } from './ui/useScrolled'
 import { api, collection, resource } from './api'
-import { date, money, orderCode, orderState, stateLabel } from './format'
+import { date, money, orderCode, orderState, plural, stateLabel } from './format'
 
 const props = defineProps({ session: Object, busy: Boolean, sessionError: String })
 const emit = defineEmits(['sign-out', 'sign-in-needed'])
@@ -47,7 +47,7 @@ const cartCount = computed(() => {
 })
 const tabs = computed(() => [
   { key: 'catalogue', label: 'Catalog', icon: 'store' },
-  { key: 'cart', label: 'Cart', icon: 'cart', badge: cartCount.value, badgeLabel: 'items' },
+  { key: 'cart', label: 'Cart', icon: 'cart', badge: cartCount.value, srLabel: cartCount.value ? 'Cart, ' + plural(cartCount.value, 'item') : 'Cart' },
   { key: 'orders', label: 'My orders', icon: 'orders' },
   { key: 'account', label: 'Account', avatar: initial.value },
 ])
@@ -164,7 +164,7 @@ function printOrder() { window.print() }
         <span class="nav-caption">YOUR HOTEL</span>
         <button v-for="item in tabs" :key="item.key" type="button" :class="{ selected: tab === item.key }" :aria-current="tab === item.key ? 'page' : undefined" :disabled="controlsBusy" @click="navigate(item.key)">
           <Icon :name="pages[item.key].icon" /><span>{{ item.label }}</span>
-          <span v-if="item.badge" class="nav-count">{{ item.badge }}</span>
+          <span v-if="item.badge" class="nav-count"><span aria-hidden="true">{{ item.badge }}</span><span class="sr-only">, {{ plural(item.badge, 'item') }}</span></span>
         </button>
       </nav>
       <div class="sidebar-bottom">
@@ -227,7 +227,7 @@ function printOrder() { window.print() }
           <div v-else-if="!pending" class="empty"><h2>Catalog unavailable</h2><button type="button" class="secondary" :disabled="controlsBusy" @click="act(loadCatalog)">Retry</button></div>
         </section>
         <button v-if="cart.length" class="cartbar" type="button" @click="navigate('cart')">
-          <span class="sum">{{ cartCount }} {{ cartCount === 1 ? 'item' : 'items' }} · {{ money(estimate) }}</span>
+          <span class="sum">{{ plural(cartCount, 'item') }} · {{ money(estimate) }}</span>
           <span class="go">Review order <Icon name="arrow" :size="18" /></span>
         </button>
       </template>
@@ -257,7 +257,7 @@ function printOrder() { window.print() }
             <div class="foot-sum"><span>Estimated total</span><b>{{ money(estimate) }}</b></div>
             <p v-if="uncertain" class="hint">After checking that this order isn’t in My orders, you can try again.</p>
             <button v-if="uncertain" class="secondary block" type="button" :disabled="controlsBusy" @click="uncertain = false">I checked My orders</button>
-            <button type="submit" class="primary block" :disabled="controlsBusy || uncertain || cart.some(row => row.unavailable)">{{ pending ? 'Submitting…' : 'Submit order' }}</button>
+            <button type="submit" class="primary block" :disabled="controlsBusy || uncertain || cart.some(row => row.unavailable)">{{ pending ? 'Submitting…' : 'Submit order · ' + money(estimate) }}</button>
             <p class="hint">Your supplier confirms quantities before issuing the invoice.</p>
           </section>
         </form>
@@ -269,7 +269,7 @@ function printOrder() { window.print() }
         <div v-if="orders.length" class="list">
           <button v-for="order in orders" :key="order.id" type="button" class="row-item" :disabled="controlsBusy" @click="selectOrder(order.id)">
             <span class="row"><span class="ono">{{ orderCode(order.id) }}<small v-if="order.invoiceNumber"> · {{ order.invoiceNumber }}</small></span><span class="badge" :class="'b-' + orderState(order)">{{ stateLabel(orderState(order)) }}</span></span>
-            <span class="row"><span class="meta">{{ date(order.createdAt) }} · {{ order.items?.length || 0 }} {{ order.items?.length === 1 ? 'item' : 'items' }}</span><span class="right-col"><span v-if="orderState(order) === 'partial' || orderState(order) === 'invoiced'" class="due">{{ money(order.balance ?? order.total) }} due</span><span class="amt">{{ money(order.total) }}</span></span></span>
+            <span class="row"><span class="meta">{{ date(order.createdAt) }} · {{ plural(order.items?.length || 0, 'item') }}</span><span class="right-col"><span v-if="orderState(order) === 'partial' || orderState(order) === 'invoiced'" class="due">{{ money(order.balance ?? order.total) }} due</span><span class="amt">{{ money(order.total) }}</span></span></span>
           </button>
         </div>
         <div v-else-if="!pending" class="empty"><div class="empty-icon"><Icon name="orders" :size="34" /></div><h2>No orders yet</h2><p>Place an order from the catalog to see it here.</p></div>

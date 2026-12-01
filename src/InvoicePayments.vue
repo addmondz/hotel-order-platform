@@ -124,15 +124,12 @@ async function save() {
     <div v-if="formError && !open" class="alert error" role="alert">{{ formError }}</div>
 
     <template v-if="summary">
-      <div v-if="summary.balance > 0" class="balance">
-        <div><div class="k">Balance due</div><div class="v">{{ money(summary.balance) }}</div></div>
-        <div class="s">{{ money(summary.paidTotal) }} received</div>
-      </div>
-      <dl class="payment-totals">
-        <div><dt>Status</dt><dd><span class="badge" :class="summary.status === 'paid' ? 'b-paid' : summary.status === 'partially_paid' ? 'b-partial' : 'b-invoiced'">{{ labels[summary.status] }}</span></dd></div>
+      <dl class="payment-summary" :class="{ settled: summary.balance <= 0 }">
+        <div><dt>Total</dt><dd>{{ money(Number(summary.paidTotal) + Number(summary.balance)) }}</dd></div>
         <div><dt>Received</dt><dd>{{ money(summary.paidTotal) }}</dd></div>
-        <div><dt>Balance due</dt><dd>{{ money(summary.balance) }}</dd></div>
+        <div class="bal"><dt>Balance</dt><dd>{{ money(summary.balance) }}</dd></div>
       </dl>
+      <p class="sr-only">Payment status: {{ labels[summary.status] }}</p>
       <button v-if="summary.balance > 0" type="button" class="primary block" :disabled="loading || cannotConfirm" @click="begin"><Icon name="wallet" /> Record payment</button>
 
       <h3>Payment history</h3>

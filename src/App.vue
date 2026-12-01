@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, ref } from 'vue'
 import Icon from './Icon.vue'
 import BrandLogo from './BrandLogo.vue'
 import PasswordField from './PasswordField.vue'
@@ -11,7 +11,7 @@ import ConfirmDialog from './ui/ConfirmDialog.vue'
 import TabBar from './ui/TabBar.vue'
 import { useScrolled } from './ui/useScrolled'
 import { api, collection, resource } from './api'
-import { date, dateKey, money, moneyShort, orderCode, orderState, stateLabel } from './format'
+import { date, dateKey, money, orderCode, orderState, plural, stateLabel } from './format'
 
 const currentPath = () => window.location.pathname.replace(/\/+$/, '') || '/'
 const staffPaths = { orders: '/admin/orders', customers: '/admin/hotels', products: '/admin/products', invoices: '/admin/invoices', prices: '/admin/prices', more: '/admin/more' }
@@ -61,6 +61,9 @@ const dateTo = ref('')
 const pricingCustomer = ref('')
 const pricingDraft = ref(null)
 const confirm = ref(null)
+const dateSheet = ref(false)
+const loginAlert = ref(null)
+const usernameInput = ref(null)
 const scrolled = useScrolled()
 
 const sellerName = import.meta.env.VITE_INVOICE_SELLER_NAME || 'OrderDesk'
@@ -107,6 +110,7 @@ const filteredInvoices = computed(() => invoices.value.filter(o => {
   return (invoiceFilter.value === 'all' || (invoiceFilter.value === 'due' ? state === 'invoiced' : state === invoiceFilter.value)) &&
     matching([orderCode(o.id), o.customerName, o.invoiceNumber], search.value)
 }).sort((a, b) => String(b.issuedAt).localeCompare(String(a.issuedAt))))
+const unpaidCount = computed(() => invoices.value.filter(o => orderState(o) !== 'paid').length)
 const invoiceDue = computed(() => invoices.value.reduce((sum, o) => sum + Number(o.balance ?? o.total), 0))
 const filteredCustomers = computed(() => customers.value.filter(c => matching([c.name, c.phone, c.notes], search.value)))
 const productChips = computed(() => [
@@ -123,7 +127,7 @@ const lineCents = ({ quantity, unitPrice, suggestedPrice }) =>
 const estimatedTotal = computed(() => (orderDraft.value?.items ?? []).reduce((sum, item) => sum + lineCents(item), 0) / 100)
 const savedOrder = computed(() => mode.value === 'view-order' ? orderView.value : null)
 const savedState = computed(() => orderState(savedOrder.value))
-const pageTitle = computed(() => mode.value === 'view-order' ? (savedOrder.value.invoiceNumber || 'Order ' + orderCode(savedOrder.value.id))
+const pageTitle = computed(() => mode.value === 'view-order' ? savedOrder.value.customerName
   : mode.value === 'edit-customer' ? (draft.value.id ? draft.value.name || 'Edit customer' : 'New customer')
   : mode.value === 'edit-product' ? (draft.value.id ? draft.value.name || 'Edit product' : 'New product')
   : section.value.label)
@@ -135,12 +139,26 @@ const createAction = computed(() => mode.value ? null
   : null)
 const initial = computed(() => (session.value?.username || 'S')[0].toUpperCase())
 const tabs = computed(() => [
-  { key: 'orders', label: 'Orders', icon: 'orders', badge: orderStats.value.open, badgeLabel: 'open' },
+  { key: 'orders', label: 'Orders', icon: 'orders', badge: orderStats.value.open, srLabel: orderStats.value.open ? 'Orders, ' + orderStats.value.open + ' open' : 'Orders' },
   { key: 'customers', label: 'Customers', icon: 'customers' },
   { key: 'products', label: 'Products', icon: 'products' },
-  { key: 'invoices', label: 'Invoices', icon: 'invoice', dot: invoiceDue.value > 0 },
+  { key: 'invoices', label: 'Invoices', icon: 'invoice', dot: unpaidCount.value > 0, srLabel: unpaidCount.value ? 'Invoices, ' + unpaidCount.value + ' unpaid' : 'Invoices' },
   { key: 'more', label: 'More', avatar: initial.value },
 ])
+const dateChipLabel = computed(() => {
+  if (!dateFrom.value && !dateTo.value) return 'Date'
+  const short = v => new Intl.DateTimeFormat('en-MY', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(v + 'T00:00:00Z'))
+  return (dateFrom.value ? short(dateFrom.value) : '…') + ' – ' + (dateTo.value ? short(dateTo.value) : '…')
+})
+const validLine = item => item.productId !== '' && item.unit && Number(item.quantity) > 0
+const canSaveOrder = computed(() => !!orderDraft.value && orderDraft.value.customerId !== '' && orderDraft.value.items.length > 0 && orderDraft.value.items.every(validLine))
+const hasSearch = computed(() => !mode.value && ['orders', 'invoices', 'customers', 'products'].includes(page.value))
+function focusSearch() {
+  const input = document.querySelector('.search input')
+  if (!input) return
+  window.scrollTo({ top: Math.max(0, input.getBoundingClientRect().top + window.scrollY - 120), behavior: 'smooth' })
+  input.focus({ preventScroll: true })
+}
 const tabKey = computed(() => page.value === 'prices' ? 'more' : page.value)
 
 function syncSessionUrl() {
@@ -213,6 +231,11 @@ function signIn() {
     if (!isHotelSession.value) page.value = 'orders'
     routeAfterSignIn()
     await refresh()
+  }).then(async () => {
+    if (!session.value && error.value) {
+      await nextTick()
+      loginAlert.value?.focus()
+    }
   })
 }
 function sessionEnded() {
@@ -302,7 +325,6 @@ function newOrder() {
   pricingRequest++
   prices.value = []
   orderDraft.value = { customerId: '', notes: '', items: [] }
-  addLine()
   orderSheet.value = true
 }
 function changeOrderCustomer() {
@@ -346,6 +368,7 @@ function saveOrder() {
   return action(async () => {
     const d = orderDraft.value
     if (!d.items.length) throw new Error('Add at least one item to save the order.')
+    if (!canSaveOrder.value) throw new Error('Choose a customer and complete every item before saving.')
     const body = {
       customerId: Number(d.customerId),
       notes: d.notes,
@@ -370,8 +393,8 @@ const sheetError = computed(() => orderSheet.value ? error.value : '')
 function askMoveOrder(next) {
   if (busy.value) return
   confirm.value = next === 'invoice'
-    ? { next, title: 'Generate this invoice?', message: 'Its quantities and prices will be locked and it will be ready to print.', label: 'Generate invoice', danger: false }
-    : { next, title: 'Cancel this order?', message: 'It will stay visible in your order history but can’t be invoiced. You can’t undo this.', label: 'Cancel order', danger: true }
+    ? { next, title: 'Generate invoice for ' + orderCode(orderView.value.id) + '?', message: orderView.value.customerName + ' · ' + money(orderView.value.total) + '. Quantities and prices will be locked and it will be ready to print.', label: 'Generate invoice', cancel: 'Not yet', danger: false }
+    : { next, title: 'Cancel order ' + orderCode(orderView.value.id) + '?', message: orderView.value.customerName + ' · ' + money(orderView.value.total) + '. The order stays in your history but can’t be invoiced. You can’t undo this.', label: 'Yes, cancel order', cancel: 'Keep order', danger: true }
 }
 function moveOrder() {
   const next = confirm.value?.next
@@ -466,7 +489,7 @@ function savePrice() {
 }
 function removePrice(item) {
   if (busy.value) return
-  confirm.value = { remove: item, title: 'Remove this custom price?', message: 'Future orders for this customer will use the base price.', label: 'Remove price', danger: true }
+  confirm.value = { remove: item, title: 'Remove this custom price?', message: 'Future orders for this customer will use the base price.', label: 'Remove price', cancel: 'Keep price', danger: true }
 }
 function confirmAction() {
   if (confirm.value?.remove) {
@@ -493,7 +516,6 @@ function confirmAction() {
     <div class="login-visual">
       <BrandLogo />
       <div class="login-story">
-        <span class="login-eyebrow on-dark">WELCOME BACK</span>
         <h1>Ordering,<br> made simple.</h1>
         <p>Everyday supplies for your hostel.<br>Order, track, and manage invoices in one place.</p>
       </div>
@@ -506,8 +528,8 @@ function confirmAction() {
         <h1 id="sign-in-heading">Welcome back</h1>
         <p class="login-intro">Sign in to your OrderDesk account.</p>
         <form class="login-form" aria-labelledby="sign-in-heading" @submit.prevent="signIn">
-          <div v-if="error" class="alert error" role="alert">{{ error }}</div>
-          <label>Email or username <input v-model.trim="credentials.username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus /></label>
+          <div v-if="error" ref="loginAlert" class="alert error" role="alert" tabindex="-1">{{ error }}</div>
+          <label>Email or username <input ref="usernameInput" v-model.trim="credentials.username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus /></label>
           <PasswordField v-model="credentials.password" label="Password" autocomplete="current-password" required />
           <button class="primary block" :disabled="busy" type="submit">{{ busy ? 'Signing in…' : 'Sign in' }}</button>
         </form>
@@ -528,7 +550,8 @@ function confirmAction() {
         <span class="nav-caption">WORKSPACE</span>
         <button v-for="entry in sidebarNav" :key="entry.key" type="button" :class="{ selected: page === entry.key }" :aria-current="page === entry.key ? 'page' : undefined" :disabled="busy" @click="navigate(entry.key)">
           <Icon :name="entry.icon" /><span>{{ entry.label }}</span>
-          <span v-if="entry.key === 'orders' && orderStats.open" class="nav-count" :aria-label="orderStats.open + ' open'">{{ orderStats.open }}</span>
+          <span v-if="entry.key === 'orders' && orderStats.open" class="nav-count"><span aria-hidden="true">{{ orderStats.open }}</span><span class="sr-only">, {{ orderStats.open }} open</span></span>
+          <span v-if="entry.key === 'invoices' && unpaidCount" class="nav-count"><span aria-hidden="true">{{ unpaidCount }}</span><span class="sr-only">, {{ unpaidCount }} unpaid</span></span>
         </button>
       </nav>
       <div class="sidebar-bottom">
@@ -545,6 +568,7 @@ function confirmAction() {
         <button v-if="mode" class="icon-button" type="button" :disabled="busy" :aria-label="'Back to ' + backLabel.toLowerCase()" @click="back"><Icon name="back" :size="24" /></button>
         <p class="mini" aria-hidden="true">{{ pageTitle }}</p>
         <div class="acts">
+          <button v-if="hasSearch" class="icon-button" type="button" aria-label="Search" @click="focusSearch"><Icon name="search" :size="22" /></button>
           <button v-if="savedOrder?.status === 'invoiced'" class="icon-button" type="button" aria-label="Print invoice" @click="printInvoice"><Icon name="print" :size="22" /></button>
         </div>
       </header>
@@ -555,7 +579,7 @@ function confirmAction() {
           <span v-if="savedOrder" class="badge" :class="'b-' + savedState">{{ stateLabel(savedState) }}</span>
           <h1>{{ pageTitle }}</h1>
           <p v-if="!mode && section.subtitle">{{ section.subtitle }}</p>
-          <p v-else-if="savedOrder">{{ orderCode(savedOrder.id) }} · {{ date(savedOrder.createdAt) }}<template v-if="savedOrder.source === 'portal'"> · Hotel portal</template></p>
+          <p v-else-if="savedOrder">{{ orderCode(savedOrder.id) }}<template v-if="savedOrder.invoiceNumber"> · {{ savedOrder.invoiceNumber }}</template> · {{ date(savedOrder.createdAt) }}<template v-if="savedOrder.source === 'portal'"> · Hotel portal</template></p>
         </div>
         <div class="page-actions">
           <button v-if="createAction" class="primary desktop-only" :disabled="busy" type="button" @click="createAction.run()"><Icon name="plus" /> {{ createAction.label }}</button>
@@ -569,26 +593,22 @@ function confirmAction() {
       <template v-if="page === 'orders' && !mode">
         <div class="stats">
           <div class="stat"><span class="k">Open</span><span class="v">{{ orderStats.open }}</span></div>
-          <div class="stat warn"><span class="k">Due</span><span class="v">{{ moneyShort(orderStats.due) }}</span></div>
-          <div class="stat"><span class="k">This month</span><span class="v">{{ moneyShort(orderStats.month) }}</span></div>
+          <div class="stat warn"><span class="k">Due</span><span class="v">{{ money(orderStats.due) }}</span></div>
+          <div class="stat"><span class="k">This month</span><span class="v">{{ money(orderStats.month) }}</span></div>
         </div>
         <div class="filter-bar">
           <div class="chips" role="group" aria-label="Order status">
             <button v-for="c in orderChips" :key="c.key" class="chip" type="button" :aria-pressed="filter === c.key" @click="filter = c.key">{{ c.label }} <span class="c">{{ c.count }}</span></button>
+            <button class="chip" type="button" :aria-pressed="!!(dateFrom || dateTo)" aria-haspopup="dialog" @click="dateSheet = true"><Icon name="calendar" :size="18" /> {{ dateChipLabel }}</button>
           </div>
           <div class="search-row">
             <label class="search"><Icon name="search" /><input v-model="search" type="search" aria-label="Search orders" placeholder="Order, invoice or hotel" /></label>
           </div>
-          <div class="date-row">
-            <label class="date-filter"><span>From</span><input v-model="dateFrom" type="date" aria-label="From date" /></label>
-            <label class="date-filter"><span>To</span><input v-model="dateTo" type="date" aria-label="To date" /></label>
-            <button v-if="dateFrom || dateTo" class="chip" type="button" @click="dateFrom = ''; dateTo = ''">Clear dates</button>
-          </div>
         </div>
         <section class="list-panel" aria-label="Orders">
-          <p class="list-count">{{ filteredOrders.length }} {{ filteredOrders.length === 1 ? 'order' : 'orders' }}</p>
+          <p class="list-count">{{ plural(filteredOrders.length, 'order') }}</p>
           <div v-if="filteredOrders.length" class="list">
-            <button v-for="o in filteredOrders" :key="o.id" class="row-item" type="button" :disabled="busy" :aria-label="'Order ' + orderCode(o.id) + ', ' + o.customerName + ', ' + stateLabel(orderState(o)) + ', ' + money(o.total)" @click="openOrder(o.id)">
+            <button v-for="o in filteredOrders" :key="o.id" class="row-item" type="button" :disabled="busy" @click="openOrder(o.id)">
               <span class="row"><span class="ono">{{ orderCode(o.id) }}<small v-if="o.invoiceNumber"> · {{ o.invoiceNumber }}</small></span><span class="badge" :class="'b-' + orderState(o)">{{ stateLabel(orderState(o)) }}</span></span>
               <span class="row"><span class="cname">{{ o.customerName }}<template v-if="o.source === 'portal'"> · Hotel portal</template></span></span>
               <span class="row"><span class="meta">{{ date(o.createdAt) }}</span><span class="right-col"><span v-if="orderState(o) === 'partial'" class="due">{{ money(o.balance) }} due</span><span class="amt">{{ money(o.total) }}</span></span></span>
@@ -602,7 +622,7 @@ function confirmAction() {
       <template v-else-if="page === 'invoices' && !mode">
         <div class="stats two">
           <div class="stat"><span class="k">Invoices</span><span class="v">{{ invoices.length }}</span></div>
-          <div class="stat warn"><span class="k">Balance due</span><span class="v">{{ moneyShort(invoiceDue) }}</span></div>
+          <div class="stat warn"><span class="k">Balance due</span><span class="v">{{ money(invoiceDue) }}</span></div>
         </div>
         <div class="filter-bar">
           <div class="chips" role="group" aria-label="Payment status">
@@ -798,6 +818,7 @@ function confirmAction() {
         <p v-else-if="!customers.length" class="hint">Add a customer in Customers before entering an order.</p>
         <label>Notes <input v-model="orderDraft.notes" placeholder="Delivery details or reference (optional)" maxlength="1000" /></label>
         <div class="li-head"><span>Items <span class="cnt">{{ orderDraft.items.length }}</span></span></div>
+        <div v-if="!orderDraft.items.length" class="li-empty">No items yet. Add the first product to this order.</div>
         <div v-for="(item, i) in orderDraft.items" :key="item.key" class="line-card">
           <div class="line-card-head"><strong>Item {{ i + 1 }}</strong><button class="icon-button remove-button" type="button" :aria-label="'Remove item ' + (i + 1)" @click="orderDraft.items.splice(i, 1)"><Icon name="trash" /></button></div>
           <label>Product
@@ -825,12 +846,24 @@ function confirmAction() {
         <button class="secondary block" type="button" @click="addLine"><Icon name="plus" /> Add item</button>
       </form>
       <template #footer>
-        <div class="foot-sum"><span>{{ orderDraft?.items.length || 0 }} {{ orderDraft?.items.length === 1 ? 'item' : 'items' }}</span><b>{{ money(estimatedTotal) }}</b></div>
-        <button class="primary block" form="order-form" type="submit" :disabled="busy">{{ busy ? 'Saving…' : (orderDraft?.id ? 'Save changes' : 'Save order') }}</button>
+        <div class="foot-sum"><span>{{ plural(orderDraft?.items.length || 0, 'item') }}</span><b>{{ money(estimatedTotal) }}</b></div>
+        <p v-if="orderDraft && !canSaveOrder" class="hint foot-hint">{{ orderDraft.customerId === '' ? 'Choose a customer' : !orderDraft.items.length ? 'Add at least one item' : 'Complete each item' }} to save.</p>
+        <button class="primary block" form="order-form" type="submit" :disabled="busy || !canSaveOrder">{{ busy ? 'Saving…' : (orderDraft?.id ? 'Save changes' : 'Save order') }}</button>
       </template>
     </Sheet>
 
-    <ConfirmDialog :open="!!confirm" :busy="busy" :title="confirm?.title" :message="confirm?.message" :confirm-label="confirm?.label" :danger="confirm?.danger" @confirm="confirmAction" @cancel="confirm = null" />
+    <Sheet :open="dateSheet" title="Date range" @close="dateSheet = false">
+      <div class="sheet-form">
+        <label>From <input v-model="dateFrom" type="date" :max="dateTo || undefined" /></label>
+        <label>To <input v-model="dateTo" type="date" :min="dateFrom || undefined" /></label>
+        <p class="hint">{{ plural(filteredOrders.length, 'order') }} match.</p>
+      </div>
+      <template #footer>
+        <div class="foot-actions"><button class="secondary" type="button" :disabled="!dateFrom && !dateTo" @click="dateFrom = ''; dateTo = ''">Clear</button><button class="primary" type="button" @click="dateSheet = false">Show orders</button></div>
+      </template>
+    </Sheet>
+
+    <ConfirmDialog :open="!!confirm" :busy="busy" :title="confirm?.title" :message="confirm?.message" :confirm-label="confirm?.label" :cancel-label="confirm?.cancel || 'Keep it'" :danger="confirm?.danger" @confirm="confirmAction" @cancel="confirm = null" />
     <div v-if="error && confirm" class="sr-only" role="alert">{{ error }}</div>
   </div>
 </template>
