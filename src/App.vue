@@ -21,6 +21,7 @@ import StockText from './ui/StockText.vue'
 import ListFooter from './ui/ListFooter.vue'
 import Toast from './ui/Toast.vue'
 import OrderHistory from './ui/OrderHistory.vue'
+import VoidSheet from './ui/VoidSheet.vue'
 import PrintButton from './print/PrintButton.vue'
 import { printNota, setActiveNota } from './print/printNota'
 import { isDesktop, usePaged } from './ui/usePaged'
@@ -157,7 +158,7 @@ const productChips = computed(() => {
 const invoiceBadge = o => orderState(o) === 'invoiced' ? 'b-unpaid' : 'b-' + orderState(o)
 const unitNames = p => (p.units ?? []).map(u => u.unit).join(', ')
 const unitPrices = p => (p.units ?? []).map(u => u.unit + ' ' + money(u.price)).join(' · ')
-const productMeta = p => [p.sku, unitNames(p)].filter(Boolean).join(' · ')
+const productMeta = p => [p.sku, p.legacySku ? t('old code {code}', { code: p.legacySku }) : '', unitNames(p)].filter(Boolean).join(' · ')
 const hasOrderFilters = computed(() => filter.value !== 'all' || !!dateFrom.value || !!dateTo.value || !!search.value.trim())
 const productFor = id => products.value.find(p => String(p.id) === String(id))
 const unitFor = (id, unit) => productFor(id)?.units?.find(u => u.unit === unit)
@@ -391,6 +392,16 @@ function pushDetail(key, value) {
   else window.history.pushState({ odDetail: true }, '', url)
 }
 // Open the detail named in the URL (deep link, Back/Forward). Returns true when one was opened.
+// Row links are real links: a plain click opens the detail in place, while Ctrl/Cmd/Shift/middle
+// click (or "Open in new tab") follows the href, which deep-links to the same detail.
+function detailHref(key, id) {
+  return (staffPaths[page.value] || window.location.pathname) + '?' + key + '=' + id
+}
+function rowOpen(event, open) {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  event.preventDefault()
+  if (!busy.value) open()
+}
 async function openDetailFromUrl() {
   const q = new URLSearchParams(window.location.search)
   const id = key => { const v = q.get(key); return v === 'new' ? 'new' : (/^\d{1,15}$/.test(v || '') ? v : '') }
@@ -620,6 +631,33 @@ function moveOrder() {
     orderList.patch(orderView.value)
     stale.add('invoices')
     notice.value = next === 'invoice' ? t('Invoice issued. It is ready to print.') : t('Order cancelled.')
+    await refreshSummary()
+  })
+}
+// Void an issued invoice (a mistake): it becomes cancelled, keeps its number and
+// the reason is recorded in the history. Payments must be voided first.
+const voidingInvoice = ref(false)
+const voidInvoiceError = ref('')
+function askVoidInvoice() {
+  if (busy.value) return
+  voidInvoiceError.value = ''
+  voidingInvoice.value = true
+}
+function voidInvoice(reason) {
+  return action(async () => {
+    const id = orderView.value.id
+    try {
+      orderView.value = resource(await api('/orders/' + id + '/void', 'POST', { reason, revision: orderView.value.revision }), 'order')
+      voidingInvoice.value = false
+    } catch (e) {
+      voidInvoiceError.value = e.message
+      if (e.status === 409 && orderView.value?.id === id) await paymentsChanged()
+      return
+    }
+    orderList.patch(orderView.value)
+    invoiceList.patch(orderView.value)
+    stale.add('invoices')
+    notice.value = t('Invoice voided.')
     await refreshSummary()
   })
 }
@@ -902,7 +940,7 @@ async function currencyChanged() {
               </tr></thead>
               <tbody v-if="orderList.items.value.length">
                 <tr v-for="o in orderList.items.value" :key="o.id">
-                  <td class="c-no"><button type="button" class="row-link ono" :disabled="busy" :aria-label="t('Open order {code}', { code: orderCode(o.id) })" @click="openOrder(o.id)">{{ orderCode(o.id) }}</button><span v-if="o.invoiceNumber" class="sub tnum">{{ o.invoiceNumber }}</span></td>
+                  <td class="c-no"><a class="row-link ono" :href="detailHref('order', o.id)" :aria-disabled="busy || undefined" :aria-label="t('Open order {code}', { code: orderCode(o.id) })" @click="rowOpen($event, () => openOrder(o.id))">{{ orderCode(o.id) }}</a><span v-if="o.invoiceNumber" class="sub tnum">{{ o.invoiceNumber }}</span></td>
                   <td><span class="ell strong" :title="o.customerName">{{ o.customerName }}</span><span v-if="o.source === 'portal'" class="sub">{{ t('Hotel portal') }}</span></td>
                   <td class="c-date tnum">{{ date(o.createdAt) }}</td>
                   <td class="c-status"><span class="badge" :class="'b-' + orderState(o)">{{ stateLabel(orderState(o)) }}</span></td>
@@ -956,7 +994,7 @@ async function currencyChanged() {
               </tr></thead>
               <tbody v-if="invoiceList.items.value.length">
                 <tr v-for="o in invoiceList.items.value" :key="o.id">
-                  <td class="c-inv"><button type="button" class="row-link ono tnum" :disabled="busy" :aria-label="t('Open invoice {code}', { code: o.invoiceNumber || orderCode(o.id) })" @click="openOrder(o.id)">{{ o.invoiceNumber || '—' }}</button><span class="sub not-xwide">{{ t('Order {code}', { code: orderCode(o.id) }) }}</span></td>
+                  <td class="c-inv"><a class="row-link ono tnum" :href="detailHref('order', o.id)" :aria-disabled="busy || undefined" :aria-label="t('Open invoice {code}', { code: o.invoiceNumber || orderCode(o.id) })" @click="rowOpen($event, () => openOrder(o.id))">{{ o.invoiceNumber || '—' }}</a><span class="sub not-xwide">{{ t('Order {code}', { code: orderCode(o.id) }) }}</span></td>
                   <td class="c-ord xwide tnum">{{ orderCode(o.id) }}</td>
                   <td><span class="ell strong" :title="o.customerName">{{ o.customerName }}</span></td>
                   <td class="c-date tnum"><span class="sr-only">{{ t('issued') }} </span>{{ date(o.issuedAt) }}</td>
@@ -1018,7 +1056,8 @@ async function currencyChanged() {
           </template>
           <p v-if="savedOrder.notes && savedOrder.status !== 'invoiced'" class="document-notes"><strong>{{ t('Notes') }}</strong><br>{{ savedOrder.notes }}</p>
         </section>
-        <p v-if="savedOrder.status === 'cancelled'" class="lock-note no-print" role="note"><Icon name="alert" :size="18" /><span>{{ t('Cancelled orders can’t be edited or invoiced.') }}</span></p>
+        <p v-if="savedOrder.status === 'cancelled' && savedOrder.voidedAt" class="lock-note void-banner no-print" role="note"><Icon name="alert" :size="18" /><span>{{ t('Invoice {number} was voided by {name} on {date}. Reason: {reason}', { number: savedOrder.invoiceNumber || orderCode(savedOrder.id), name: savedOrder.voidedBy || '—', date: date(savedOrder.voidedAt), reason: savedOrder.voidReason || '—' }) }}</span></p>
+        <p v-else-if="savedOrder.status === 'cancelled'" class="lock-note no-print" role="note"><Icon name="alert" :size="18" /><span>{{ t('Cancelled orders can’t be edited or invoiced.') }}</span></p>
         <!-- Order actions (phones): one group, same order as the desktop header; the primary action takes the full width. -->
         <div class="order-actions no-print" role="group" :aria-label="t('Order actions')">
           <button v-if="canEditOrder" class="secondary block" type="button" :disabled="busy" @click="editOrder"><Icon name="edit" /> {{ t('Edit order') }}</button>
@@ -1039,6 +1078,14 @@ async function currencyChanged() {
           <p>{{ t('Cancelling removes this order from invoicing. You can’t undo it.') }}</p>
           <button class="danger-outline block" type="button" :disabled="busy" @click="askMoveOrder('cancel')"><Icon name="trash" /> {{ t('Cancel order') }}</button>
         </div>
+        <div v-else-if="savedOrder.status === 'invoiced'" class="danger-zone no-print">
+          <p>{{ t('Issued by mistake? Voiding cancels this invoice and keeps its number in the records. You can’t undo it.') }}</p>
+          <button class="danger-outline block" type="button" :disabled="busy" @click="askVoidInvoice"><Icon name="trash" /> {{ t('Void invoice') }}</button>
+        </div>
+        <VoidSheet :open="voidingInvoice" :busy="busy" :error="voidInvoiceError" :title="t('Void invoice {number}?', { number: savedOrder.invoiceNumber || '' })" :confirm-label="t('Void invoice')"
+          :message="t('{customer} · {total}. The invoice becomes cancelled; its number is not reused.', { customer: savedOrder.customerName, total: money(savedOrder.total) })"
+          :blocked="Number(savedOrder.paidTotal) > 0 ? t('This invoice has payments. Void the payments first, then void the invoice.') : ''"
+          @close="voidingInvoice = false" @submit="voidInvoice" />
       </template>
 
       <!-- Customers -->
@@ -1058,7 +1105,7 @@ async function currencyChanged() {
               </tr></thead>
               <tbody v-if="customerList.items.value.length">
                 <tr v-for="c in customerList.items.value" :key="c.id">
-                  <td class="c-flex2"><button type="button" class="row-link" :disabled="busy" :aria-label="t('Open customer {name}', { name: c.name })" @click="editCustomer(c)"><span class="ell strong" :title="c.name">{{ c.name }}</span></button><span v-if="c.code" class="sub tnum" :title="c.code">{{ c.code }}</span></td>
+                  <td class="c-flex2"><a class="row-link" :href="detailHref('customer', c.id)" :aria-disabled="busy || undefined" :aria-label="t('Open customer {name}', { name: c.name })" @click="rowOpen($event, () => editCustomer(c))"><span class="ell strong" :title="c.name">{{ c.name }}</span></a><span v-if="c.code" class="sub tnum" :title="c.code">{{ c.code }}</span></td>
                   <td class="c-tel tnum"><span v-if="c.phone" class="ell" :title="c.phone">{{ c.phone }}</span><template v-else><span class="muted" aria-hidden="true">—</span><span class="sr-only">{{ t('No phone') }}</span></template></td>
                   <td><span v-if="c.notes" class="ell muted-text" :title="c.notes">{{ c.notes }}</span><template v-else><span class="muted" aria-hidden="true">—</span><span class="sr-only">{{ t('No notes') }}</span></template></td>
                   <td class="c-act" aria-hidden="true"><Icon name="arrow" :size="18" /></td>
@@ -1117,7 +1164,7 @@ async function currencyChanged() {
               </tr></thead>
               <tbody v-if="productList.items.value.length">
                 <tr v-for="p in productList.items.value" :key="p.id">
-                  <td><button type="button" class="row-link" :disabled="busy" :aria-label="t('Open product {name}', { name: p.name })" @click="editProduct(p)"><span class="ell strong" :title="p.name">{{ p.name }}</span></button><span class="sub not-wide" :title="productMeta(p)">{{ productMeta(p) }}</span></td>
+                  <td><a class="row-link" :href="detailHref('product', p.id)" :aria-disabled="busy || undefined" :aria-label="t('Open product {name}', { name: p.name })" @click="rowOpen($event, () => editProduct(p))"><span class="ell strong" :title="p.name">{{ p.name }}</span></a><span class="sub not-wide" :title="productMeta(p)">{{ productMeta(p) }}</span></td>
                   <td class="c-sku wide"><span v-if="p.sku" class="ell mono" :title="p.sku">{{ p.sku }}</span><template v-else><span class="muted" aria-hidden="true">—</span><span class="sr-only">{{ t('No SKU') }}</span></template></td>
                   <td class="c-unit wide"><span class="ell" :title="unitNames(p)">{{ p.units?.[0]?.unit }}</span><span v-if="p.units?.length > 1" class="sub" :title="unitNames(p)">{{ t('+{n} more', { n: p.units.length - 1 }) }}</span></td>
                   <td class="num c-money"><span class="money strong">{{ money(p.units?.[0]?.price) }}</span><span v-if="p.units?.length > 1" class="sub" :title="unitPrices(p)">{{ t('per {unit}', { unit: p.units[0].unit }) }}</span></td>
@@ -1144,7 +1191,7 @@ async function currencyChanged() {
       </template>
 
       <form v-else-if="mode === 'edit-product'" class="panel padded edit-panel stack" @submit.prevent="saveProduct">
-        <div class="fields"><label>{{ t('Product name') }} <input v-model.trim="draft.name" required maxlength="150" /></label><label>{{ t('Product code') }} <input v-model.trim="draft.sku" maxlength="64" autocapitalize="characters" :placeholder="nextProductCode" aria-describedby="product-code-hint" /><small id="product-code-hint" class="hint" :class="{ 'warn-text': (draft.sku || '').length > 14 }">{{ (draft.sku || '').length > 14 ? t('Longer than 14 characters: the invoice will cut it off.') : t('Optional. Up to 14 characters fit on the invoice. Leave empty for the next code, e.g. {code}.', { code: nextProductCode }) }}</small></label></div>
+        <div class="fields"><label>{{ t('Product name') }} <input v-model.trim="draft.name" required maxlength="150" /></label><label>{{ t('Product code') }} <input v-model.trim="draft.sku" maxlength="64" autocapitalize="characters" :placeholder="nextProductCode" aria-describedby="product-code-hint" /><small id="product-code-hint" class="hint" :class="{ 'warn-text': (draft.sku || '').length > 14 }">{{ (draft.sku || '').length > 14 ? t('Longer than 14 characters: the invoice will wrap it onto a second line.') : t('Optional. Up to 14 characters fit on the invoice. Leave empty for the next code, e.g. {code}.', { code: nextProductCode }) }}</small><small v-if="draft.legacySku" class="legacy-sku">{{ t('Old code: {code}', { code: draft.legacySku }) }} · {{ t('still found by search') }}</small></label></div>
         <label class="check"><input v-model="draft.active" type="checkbox" /> {{ t('Active and available for new orders') }}</label>
         <div class="section-row"><div><h2>{{ t('Selling units') }}</h2><p class="hint">{{ t('Set a price and optionally track stock manually for each unit, such as pcs, carton or kg. Orders do not deduct stock automatically.') }}</p></div></div>
         <div v-for="(u,i) in draft.units" :key="u.key" class="unit-fields">

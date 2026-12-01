@@ -165,6 +165,12 @@ function navigate(key) {
   window.scrollTo(0, 0)
   return startTab(key)
 }
+// Row links are real links: Ctrl/Cmd/Shift/middle click opens /customer/orders?order=ID in a new tab.
+function rowOpen(event, open) {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  event.preventDefault()
+  if (!controlsBusy.value) open()
+}
 function selectOrder(id, { fromHistory = false } = {}) {
   return act(async () => {
     if (tab.value === 'orders' && !details.value) listScroll = window.scrollY
@@ -421,7 +427,7 @@ function printOrder(paper) {
             </tr></thead>
             <tbody v-if="orderList.items.value.length">
               <tr v-for="order in orderList.items.value" :key="order.id">
-                <td class="c-flex-no"><button type="button" class="row-link ono" :disabled="controlsBusy" :aria-label="t('Open order {code}', { code: orderCode(order.id) })" @click="selectOrder(order.id)">{{ orderCode(order.id) }}</button><span class="sub not-wide tnum">{{ order.invoiceNumber || t('Not invoiced') }}</span></td>
+                <td class="c-flex-no"><a class="row-link ono" :href="'/customer/orders?order=' + order.id" :aria-disabled="controlsBusy || undefined" :aria-label="t('Open order {code}', { code: orderCode(order.id) })" @click="rowOpen($event, () => selectOrder(order.id))">{{ orderCode(order.id) }}</a><span class="sub not-wide tnum">{{ order.invoiceNumber || t('Not invoiced') }}</span></td>
                 <td class="c-inv wide tnum"><template v-if="order.invoiceNumber">{{ order.invoiceNumber }}</template><span v-else class="muted">{{ t('Not invoiced') }}</span></td>
                 <td class="c-date tnum">{{ date(order.createdAt) }}</td>
                 <td class="num c-items tnum">{{ plural(order.items?.length || 0, 'item') }}</td>
@@ -469,6 +475,7 @@ function printOrder(paper) {
           <div v-if="details.status === 'invoiced' && Number(details.overpaid) > 0" class="order-total paid-line"><span>{{ t('Received') }}</span><strong>{{ money(details.paidTotal) }}</strong></div>
           <div v-if="details.status === 'invoiced' && Number(details.overpaid) > 0" class="order-total paid-line credit-line"><span>{{ t('Overpaid') }} · {{ t('credit') }}</span><strong class="credit-text">{{ money(details.overpaid) }}</strong></div>
           <div v-else-if="details.status === 'invoiced' && details.balance != null" class="order-total paid-line"><span>{{ details.balance > 0 ? t('Balance due') : t('Paid in full') }}</span><strong :class="{ 'due-text': details.balance > 0 }">{{ money(details.balance) }}</strong></div>
+          <p v-if="details.status === 'cancelled' && details.voidedAt" class="lock-note void-banner" role="note">{{ t('This invoice was voided on {date}. It no longer needs to be paid.', { date: date(details.voidedAt) }) }}</p>
           <p v-if="details.notes && details.status !== 'invoiced'" class="document-notes"><strong>{{ t('Your notes') }}</strong><br>{{ details.notes }}</p>
         </section>
         <div class="share-block no-print">
