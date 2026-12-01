@@ -20,11 +20,15 @@ foreach ([
     '/customer/catalog',
     '/customer/orders',
     '/customer/transactions',
+    '/customer/cart',
+    '/customer/account',
     '/admin',
     '/admin/orders',
     '/admin/hotels',
     '/admin/products',
     '/admin/prices',
+    '/admin/invoices',
+    '/admin/more',
 ] as $path) {
     Route::get($path, $spa);
 }
