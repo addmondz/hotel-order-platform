@@ -262,9 +262,11 @@ function submitOrder() {
 }
 // Printed invoice (NOTA); the portal payload already carries the payments.
 const notaSource = () => ({ doc: details.value, printedBy: props.session?.username })
-watch(() => details.value?.status === 'invoiced' ? details.value.id : null, id => setActiveNota(id ? notaSource : null), { immediate: true })
+// A voided invoice still prints, marked BATAL.
+const printable = computed(() => !!details.value && (details.value.status === 'invoiced' || (details.value.status === 'cancelled' && !!details.value.voidedAt && !!details.value.invoiceNumber)))
+watch(() => printable.value ? details.value.id : null, id => setActiveNota(id ? notaSource : null), { immediate: true })
 function printOrder(paper) {
-  if (details.value?.status === 'invoiced') printNota(notaSource(), typeof paper === 'string' ? paper : undefined)
+  if (printable.value) printNota(notaSource(), typeof paper === 'string' ? paper : undefined)
 }
 </script>
 
@@ -292,7 +294,7 @@ function printOrder(paper) {
         <p class="mini" aria-hidden="true">{{ title }}</p>
         <div class="acts">
           <button v-if="details" class="icon-button" type="button" :aria-label="t('Share order')" @click="shareSheet?.open()"><Icon name="share" :size="22" /></button>
-          <button v-if="details?.status === 'invoiced'" class="icon-button" type="button" :aria-label="t('Print invoice')" @click="printOrder()"><Icon name="print" :size="22" /></button>
+          <button v-if="printable" class="icon-button" type="button" :aria-label="t('Print invoice')" @click="printOrder()"><Icon name="print" :size="22" /></button>
         </div>
       </header>
       <header class="page-head">
@@ -307,7 +309,7 @@ function printOrder(paper) {
           <p v-else>{{ t('Your hotel’s invoices, payments and balance.') }}</p>
         </div>
         <div class="page-actions">
-          <PrintButton v-if="details?.status === 'invoiced'" class="desktop-only" @print="printOrder" />
+          <PrintButton v-if="printable" class="desktop-only" @print="printOrder" />
           <button v-else-if="tab === 'orders' && !details" class="secondary" type="button" :disabled="controlsBusy" @click="guard(orderList.reload())">{{ t('Refresh') }}</button>
         </div>
       </header>
@@ -417,7 +419,7 @@ function printOrder(paper) {
           <table class="dt t-myorders" :class="{ 'is-loading': orderList.loading.value && orderList.items.value.length }" :aria-label="t('My orders')">
             <thead><tr>
               <th scope="col" class="c-flex-no"><span class="th-lbl">{{ t('Order #') }}</span></th>
-              <th scope="col" class="c-inv wide"><span class="th-lbl">{{ t('Invoice #') }}</span></th>
+              <th scope="col" class="c-inv xwide"><span class="th-lbl">{{ t('Invoice #') }}</span></th>
               <th scope="col" class="c-date"><span class="th-lbl">{{ t('Date') }}</span></th>
               <th scope="col" class="num c-items"><span class="th-lbl">{{ t('Items') }}</span></th>
               <th scope="col" class="c-status"><span class="th-lbl">{{ t('Status') }}</span></th>
@@ -427,8 +429,8 @@ function printOrder(paper) {
             </tr></thead>
             <tbody v-if="orderList.items.value.length">
               <tr v-for="order in orderList.items.value" :key="order.id">
-                <td class="c-flex-no"><a class="row-link ono" :href="'/customer/orders?order=' + order.id" :aria-disabled="controlsBusy || undefined" :aria-label="t('Open order {code}', { code: orderCode(order.id) })" @click="rowOpen($event, () => selectOrder(order.id))">{{ orderCode(order.id) }}</a><span class="sub not-wide tnum">{{ order.invoiceNumber || t('Not invoiced') }}</span></td>
-                <td class="c-inv wide tnum"><template v-if="order.invoiceNumber">{{ order.invoiceNumber }}</template><span v-else class="muted">{{ t('Not invoiced') }}</span></td>
+                <td class="c-flex-no"><a class="row-link ono" :href="'/customer/orders?order=' + order.id" :aria-disabled="controlsBusy || undefined" :aria-label="t('Open order {code}', { code: orderCode(order.id) })" @click="rowOpen($event, () => selectOrder(order.id))">{{ orderCode(order.id) }}</a><span class="sub not-xwide tnum">{{ order.invoiceNumber || t('Not invoiced') }}</span></td>
+                <td class="c-inv xwide tnum"><template v-if="order.invoiceNumber">{{ order.invoiceNumber }}</template><span v-else class="muted">{{ t('Not invoiced') }}</span></td>
                 <td class="c-date tnum">{{ date(order.createdAt) }}</td>
                 <td class="num c-items tnum">{{ plural(order.items?.length || 0, 'item') }}</td>
                 <td class="c-status"><span class="badge" :class="'b-' + orderState(order)">{{ stateLabel(orderState(order)) }}</span></td>
@@ -437,7 +439,7 @@ function printOrder(paper) {
                 <td class="c-act" aria-hidden="true"><Icon name="arrow" :size="18" /></td>
               </tr>
             </tbody>
-            <tbody v-else><SkeletonRows :cols="['c-flex-no', 'wide', 'c-date', 'num', 'c-status', 'num wide', 'num', 'c-act']" /></tbody>
+            <tbody v-else><SkeletonRows :cols="['c-flex-no', 'xwide', 'c-date', 'num', 'c-status', 'num wide', 'num', 'c-act']" /></tbody>
           </table>
           <Pager v-if="orderList.total.value" :page="orderList.page.value" :per="orderList.per.value" :total="orderList.total.value" :loading="orderList.loading.value" :label="t('Order pages')" @go="orderList.goTo" @per="orderList.setPer" />
         </TableWrap>
@@ -480,7 +482,7 @@ function printOrder(paper) {
         </section>
         <div class="share-block no-print">
           <button class="secondary block" type="button" @click="shareSheet?.open()"><Icon name="share" /> {{ t('Share order') }}</button>
-          <PrintButton v-if="details.status === 'invoiced'" class="mobile-only" block @print="printOrder" />
+          <PrintButton v-if="printable" class="mobile-only" block @print="printOrder" />
         </div>
         <ShareOrder ref="shareSheet" :order="details" />
       </template>

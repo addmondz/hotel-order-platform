@@ -637,8 +637,7 @@ td small { display: block; color: var(--muted); margin-top: 3px; }
   .dt .only-narrow, .dt .not-wide { display: none !important; }
   .dt .c-money-n { width: 168px; }
   .t-invoices, .t-orders { min-width: 908px; } .t-products { min-width: 844px; } .t-myorders { min-width: 948px; }
-  /* Hotel portal: keep "No. pesanan" whole next to the wider money columns. */
-  .t-myorders .c-items { width: 88px; } .t-myorders .c-date { width: 112px; }
+
 }
 @media (min-width: 1440px) {
   .dt .xwide { display: table-cell; }
@@ -829,3 +828,8 @@ td.amount { text-align: right; }
 
 .legacy-sku { display: block; margin-top: 4px; font-size: 12px; color: var(--muted); letter-spacing: .02em; }
 .void-banner { color: var(--danger); }
+/* Hotel portal "Pesanan saya" (R7-L1): date and item count always on one line. The invoice
+   number gets its own column from 1440px; below that it is the second line under the order
+   number, which leaves room for the wider money columns. */
+.t-myorders td.c-date, .t-myorders td.c-items { white-space: nowrap; }
+.t-myorders .c-items { width: 108px; }

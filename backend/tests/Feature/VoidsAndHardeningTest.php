@@ -75,7 +75,8 @@ class VoidsAndHardeningTest extends TestCase
         $revision = DB::table('orders')->where('id', $order)->value('revision');
         $payment = $this->postJson("/api/orders/{$order}/payments", ['amount' => '1000', 'paidOn' => '2026-12-01'])->json('payments.0.id');
 
-        $this->postJson("/api/orders/{$order}/void", ['revision' => $revision])->assertStatus(400);
+        $this->postJson("/api/orders/{$order}/void", ['revision' => $revision])->assertStatus(422)->assertJsonValidationErrors('reason');
+        $this->postJson("/api/orders/{$order}/void", ['reason' => '  ', 'revision' => $revision])->assertStatus(422)->assertJsonValidationErrors('reason');
         $this->postJson("/api/orders/{$order}/void", ['reason' => 'Dobel faktur'])->assertStatus(400);
         $this->postJson("/api/orders/{$order}/void", ['reason' => 'Dobel faktur', 'revision' => $revision])->assertConflict();
         $this->postJson("/api/orders/{$order}/payments/{$payment}/void", ['reason' => 'Ikut dibatalkan'])->assertOk();
