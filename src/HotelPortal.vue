@@ -4,6 +4,7 @@ import Icon from './Icon.vue'
 import BrandLogo from './BrandLogo.vue'
 import TransactionHistory from './TransactionHistory.vue'
 import TabBar from './ui/TabBar.vue'
+import AppearanceSetting from './ui/AppearanceSetting.vue'
 import { useScrolled } from './ui/useScrolled'
 import { api, collection, resource } from './api'
 import { date, money, orderCode, orderState, plural, stateLabel } from './format'
@@ -303,6 +304,7 @@ function printOrder() { window.print() }
       <template v-else-if="tab === 'account'">
         <div class="profile"><span class="avatar large-avatar">{{ initial }}</span><div><div class="nm">{{ brandName }}</div><div class="em">{{ session.username }}</div></div></div>
         <TransactionHistory :link-orders="true" @open-order="selectOrder" @sign-in-needed="emit('sign-in-needed')" />
+        <AppearanceSetting />
         <div class="menu">
           <div class="menu-row static"><span class="ic"><Icon name="help" /></span><span class="tx">Need help or a password reset?<small>{{ supplierContact ? 'Contact supplier: ' + supplierContact : 'Contact your supplier directly.' }}</small></span></div>
           <button class="menu-row signout" type="button" :disabled="controlsBusy" @click="emit('sign-out')"><span class="ic"><Icon name="logout" /></span><span class="tx">Sign out</span></button>

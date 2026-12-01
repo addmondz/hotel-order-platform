@@ -6,6 +6,7 @@ import PasswordField from './PasswordField.vue'
 import HotelPortal from './HotelPortal.vue'
 import HotelAccountTools from './HotelAccountTools.vue'
 import InvoicePayments from './InvoicePayments.vue'
+import AppearanceSetting from './ui/AppearanceSetting.vue'
 import Sheet from './ui/Sheet.vue'
 import ConfirmDialog from './ui/ConfirmDialog.vue'
 import TabBar from './ui/TabBar.vue'
@@ -31,7 +32,7 @@ const nav = [
   { key: 'products', label: 'Products', icon: 'products', subtitle: 'Selling units and base prices for your catalogue.' },
   { key: 'invoices', label: 'Invoices', icon: 'invoice', subtitle: 'Issued invoices, payments received and balances due.' },
   { key: 'prices', label: 'Customer prices', icon: 'prices', subtitle: 'Agreed rates for each customer without changing the catalogue.' },
-  { key: 'more', label: 'More', icon: 'more', subtitle: '' },
+  { key: 'more', label: 'More', icon: 'more', subtitle: 'Settings, prices and your account.' },
 ]
 const sidebarNav = nav.filter(n => n.key !== 'more')
 const page = ref(pageForPath(startPath))
@@ -559,6 +560,7 @@ function confirmAction() {
           <span class="avatar">{{ initial }}</span>
           <span class="user-name">{{ session.username || 'Staff' }}<small>Staff workspace</small></span>
         </div>
+        <button class="signout-button" type="button" :class="{ selected: page === 'more' }" :aria-current="page === 'more' ? 'page' : undefined" :disabled="busy" @click="navigate('more')"><Icon name="settings" /> Settings</button>
         <button class="signout-button" type="button" :disabled="busy" @click="signOut()"><Icon name="logout" /> Sign out</button>
       </div>
     </aside>
@@ -797,6 +799,7 @@ function confirmAction() {
           <button class="menu-row" type="button" :disabled="busy" @click="navigate('prices')"><span class="ic"><Icon name="prices" /></span><span class="tx">Customer prices<small>Agreed rates per customer</small></span><Icon class="chev" name="arrow" /></button>
           <button class="menu-row" type="button" :disabled="busy" @click="navigate('invoices')"><span class="ic"><Icon name="wallet" /></span><span class="tx">Invoices &amp; payments<small>{{ money(invoiceDue) }} due</small></span><Icon class="chev" name="arrow" /></button>
         </div>
+        <AppearanceSetting />
         <div class="menu">
           <button class="menu-row signout" type="button" :disabled="busy" @click="signOut()"><span class="ic"><Icon name="logout" /></span><span class="tx">Sign out</span></button>
         </div>
