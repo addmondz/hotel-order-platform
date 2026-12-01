@@ -1,6 +1,6 @@
 <script setup>
 import { t } from './i18n'
-import { day, money, orderCode } from './format'
+import { dateKey, day, money, orderCode } from './format'
 import { computed, ref, useId, watch } from 'vue'
 import { api } from './api'
 
@@ -10,9 +10,8 @@ const props = defineProps({
 })
 const emit = defineEmits(['open-order', 'sign-in-needed'])
 const uid = useId()
-const timeZone = 'Asia/Kuala_Lumpur'
-const monthParts = new Intl.DateTimeFormat('en-CA', { timeZone, month: '2-digit', year: 'numeric' }).formatToParts(new Date())
-const currentMonth = monthParts.find(part => part.type === 'year').value + '-' + monthParts.find(part => part.type === 'month').value
+// This month in the business time zone (YYYY-MM).
+const currentMonth = dateKey(new Date()).slice(0, 7)
 const month = ref(currentMonth)
 const summary = ref(null)
 const error = ref('')

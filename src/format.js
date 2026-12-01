@@ -1,5 +1,5 @@
 import { intlLocale, locale, t } from './i18n'
-import { currency } from './settings'
+import { currency, timeZone } from './settings'
 
 const NBSP = '\u00a0'
 const cache = new Map()
@@ -41,28 +41,26 @@ export function moneyShort(value) {
   return (n < 0 ? '\u2212' : '') + 'Rp' + NBSP + body + (id ? NBSP : '') + suffix
 }
 
-const dates = new Map()
-const dateFormat = () => {
-  const loc = intlLocale()
-  if (!dates.has(loc)) dates.set(loc, new Intl.DateTimeFormat(loc, { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kuala_Lumpur' }))
-  return dates.get(loc)
+// Formatters in the business time zone (setting), cached per locale and zone.
+const formats = new Map()
+export const zoned = (loc, opts) => {
+  const key = loc + timeZone.value + JSON.stringify(opts)
+  if (!formats.has(key)) formats.set(key, new Intl.DateTimeFormat(loc, { ...opts, timeZone: timeZone.value }))
+  return formats.get(key)
 }
-const dateKeyFormat = new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'Asia/Kuala_Lumpur' })
+const dateFormat = () => zoned(intlLocale(), { day: 'numeric', month: 'short', year: 'numeric' })
 
-const stamps = new Map()
 // id: "1 Des 2026 18.05", en: "1 Dec 2026, 18:05" (business time zone).
 export const dateTime = value => {
   if (!value) return '—'
-  const loc = intlLocale()
-  if (!stamps.has(loc)) stamps.set(loc, new Intl.DateTimeFormat(loc, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'Asia/Kuala_Lumpur' }))
-  return stamps.get(loc).format(new Date(value)).replace(/(\p{L})\./gu, '$1')
+  return zoned(intlLocale(), { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(value)).replace(/(\p{L})\./gu, '$1')
 }
 
 // id: "1 Des 2026", en: "1 Dec 2026".
 export const date = value => value ? dateFormat().format(new Date(value)).replace(/\./g, '') : '—'
 // Calendar day (YYYY-MM-DD) shown the same way.
 export const day = value => (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value)) ? date(value + 'T04:00:00Z') : '—'
-export const dateKey = value => value ? dateKeyFormat.format(new Date(value)) : ''
+export const dateKey = value => value ? zoned('sv-SE', { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(value)) : ''
 export const orderCode = id => '#' + String(id).padStart(4, '0')
 export const quantity = q => Number(q).toLocaleString(intlLocale(), { maximumFractionDigits: 3 })
 

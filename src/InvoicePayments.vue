@@ -1,6 +1,6 @@
 <script setup>
 import { t } from './i18n'
-import { day, money } from './format'
+import { dateKey, day, money } from './format'
 import { moneyPlaces } from './settings'
 import MoneyInput from './ui/MoneyInput.vue'
 import { computed, onMounted, ref } from 'vue'
@@ -10,10 +10,9 @@ import Sheet from './ui/Sheet.vue'
 
 const props = defineProps({ orderId: { type: Number, required: true } })
 const emit = defineEmits(['sign-in-needed', 'changed'])
-const dateKey = new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'Asia/Kuala_Lumpur' })
 const MAX_RECEIPT_BYTES = 5 * 1024 * 1024
 const receiptTypes = new Set(['image/jpeg', 'image/png', 'image/webp'])
-const today = () => dateKey.format(new Date())
+const today = () => dateKey(new Date())
 const formatDay = value => day(value)
 const labels = { unpaid: 'Unpaid', partially_paid: 'Partially paid', paid: 'Paid' }
 const summary = ref(null)
