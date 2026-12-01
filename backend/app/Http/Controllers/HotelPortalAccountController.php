@@ -27,11 +27,11 @@ class HotelPortalAccountController extends Controller
         ]);
         $username = Str::lower(trim($input['username']));
         if (! preg_match('/\A[a-z0-9][a-z0-9._-]{2,63}\z/', $username) && ! filter_var($username, FILTER_VALIDATE_EMAIL)) {
-            throw ValidationException::withMessages(['username' => 'Enter an email address or a username with letters, numbers, dots, underscores, or hyphens.']);
+            throw ValidationException::withMessages(['username' => __('Enter an email address or a username with letters, numbers, dots, underscores, or hyphens.')]);
         }
         $password = $input['password'] ?? null;
         if ($password !== null && (strlen($password) > 72 || str_contains($password, "\0"))) {
-            throw ValidationException::withMessages(['password' => 'Use a password of 12 or more characters and at most 72 UTF-8 bytes.']);
+            throw ValidationException::withMessages(['password' => __('Use a password of 12 or more characters and at most 72 UTF-8 bytes.')]);
         }
 
         try {
@@ -39,7 +39,7 @@ class HotelPortalAccountController extends Controller
                 abort_unless(DB::table('customers')->where('id', $id)->lockForUpdate()->first(), 404);
                 $current = User::where('customer_id', $id)->first();
                 if (! $current && $password === null) {
-                    throw ValidationException::withMessages(['password' => 'Set a password of at least 12 characters for a new hotel account.']);
+                    throw ValidationException::withMessages(['password' => __('Set a password of at least 12 characters for a new hotel account.')]);
                 }
 
                 $account = $current ?? new User;
@@ -59,7 +59,7 @@ class HotelPortalAccountController extends Controller
                 return $account;
             }, 3);
         } catch (UniqueConstraintViolationException) {
-            throw ValidationException::withMessages(['username' => 'That username is already in use.']);
+            throw ValidationException::withMessages(['username' => __('That username is already in use.')]);
         }
 
         return $this->response($account);

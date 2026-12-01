@@ -30,7 +30,7 @@ class StaffAuthController extends Controller
     {
         if ($request->user()) {
             if ($hotel !== null && $request->user()->isHotel() !== $hotel) {
-                return response()->json(['error' => 'Sign out of your current account before switching login screens.'], 409);
+                return response()->json(['error' => __('Sign out of your current account before switching login screens.')], 409);
             }
 
             return response()->json($this->summary($request))->header('Cache-Control', 'no-store');
@@ -42,7 +42,7 @@ class StaffAuthController extends Controller
         ]);
         $username = Str::lower(trim($input['username']));
         if (strlen($input['password']) > 72 || str_contains($input['password'], "\0")) {
-            return response()->json(['error' => 'Invalid username or password.'], 401);
+            return response()->json(['error' => __('Invalid username or password.')], 401);
         }
 
         $account = 'orderdesk.login.account:'.hash('sha256', $username.'|'.$request->ip());
@@ -51,7 +51,7 @@ class StaffAuthController extends Controller
         if (RateLimiter::tooManyAttempts($account, 5) || RateLimiter::tooManyAttempts($network, 30)) {
             $retryAfter = max(RateLimiter::availableIn($account), RateLimiter::availableIn($network));
 
-            return response()->json(['error' => 'Too many sign-in attempts. Try again later.'], 429)
+            return response()->json(['error' => __('Too many sign-in attempts. Try again later.')], 429)
                 ->header('Retry-After', (string) $retryAfter);
         }
 
@@ -61,7 +61,7 @@ class StaffAuthController extends Controller
             ['username' => $username, 'password' => $input['password']],
             fn (User $user): bool => $hotel === null || $user->isHotel() === $hotel,
         )) {
-            return response()->json(['error' => 'Invalid username or password.'], 401);
+            return response()->json(['error' => __('Invalid username or password.')], 401);
         }
 
         RateLimiter::clear($account);

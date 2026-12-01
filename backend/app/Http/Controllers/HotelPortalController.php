@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\JsonResponse;
@@ -24,38 +25,54 @@ class HotelPortalController extends Controller
         $hotelId = $this->hotelId($request);
         $hotel = DB::table('customers')->where('id', $hotelId)->first(['id', 'name']);
         abort_unless($hotel, 404, 'Hotel not found.');
-        $rows = DB::table('products')
-            ->join('product_units as units', 'units.product_id', '=', 'products.id')
-            ->leftJoin('customer_prices as prices', function ($join) use ($hotelId) {
-                $join->on('units.id', '=', 'prices.product_unit_id')->where('prices.customer_id', $hotelId);
-            })
-            ->where('products.active', true)
-            ->orderBy('products.name')->orderBy('products.id')->orderBy('units.id')
-            ->get(['products.id', 'products.name', 'products.sku', 'units.unit', DB::raw('COALESCE(prices.price, units.price) as effective_price')]);
+        $products = DB::table('products')->where('products.active', true)
+            ->whereExists(fn ($q) => $q->from('product_units as units')->whereColumn('units.product_id', 'products.id'))
+            ->orderBy('products.name')->orderBy('products.id')->select(['products.id', 'products.name', 'products.sku']);
+        if (($term = $this->searchTerm($request)) !== '') {
+            $like = $this->like($term);
+            $products->where(fn ($q) => $q->whereRaw('LOWER(products.name) LIKE ?', [$like])->orWhereRaw('LOWER(COALESCE(products.sku, \'\')) LIKE ?', [$like]));
+        }
+        $map = function (Collection $page) use ($hotelId) {
+            $units = DB::table('product_units as units')
+                ->leftJoin('customer_prices as prices', function ($join) use ($hotelId) {
+                    $join->on('units.id', '=', 'prices.product_unit_id')->where('prices.customer_id', $hotelId);
+                })
+                ->whereIn('units.product_id', $page->pluck('id'))->orderBy('units.id')
+                ->get(['units.product_id', 'units.unit', DB::raw('COALESCE(prices.price, units.price) as effective_price')])
+                ->groupBy('product_id');
 
-        $products = $rows->groupBy('id')->map(function (Collection $units) {
-            $product = $units->first();
-
-            return [
+            return $page->map(fn ($product) => [
                 'id' => (int) $product->id, 'name' => $product->name, 'sku' => $product->sku ?? '',
-                'units' => $units->map(fn ($unit) => ['unit' => $unit->unit, 'price' => $unit->effective_price / 100])->all(),
-            ];
-        })->values()->all();
+                'units' => $units->get($product->id, collect())->map(fn ($unit) => ['unit' => $unit->unit, 'price' => Money::out($unit->effective_price)])->values()->all(),
+            ])->all();
+        };
+        $hotelPayload = ['hotel' => ['id' => $hotelId, 'name' => $hotel->name]];
+        if (($page = $this->pageParams($request)) !== null) {
+            $result = $this->page($products, $page, $map);
 
-        return $this->json(['hotel' => ['id' => $hotelId, 'name' => $hotel->name], 'products' => $products]);
+            return $this->json($hotelPayload + ['products' => $result['items']] + $result);
+        }
+
+        return $this->json($hotelPayload + ['products' => $map($products->get())]);
     }
 
     public function index(Request $request): JsonResponse
     {
         $hotelId = $this->hotelId($request);
 
-        return $this->json(DB::transaction(function () use ($hotelId) {
-            $orders = $this->query($hotelId)->orderByDesc('id')->get();
-            $items = DB::table('order_items')->whereIn('order_id', $orders->pluck('id'))->orderBy('position')
-                ->get(['order_id', 'product_id', 'product_name', 'unit', 'quantity', 'unit_price', 'line_total'])
-                ->groupBy('order_id');
+        $page = $this->pageParams($request);
 
-            return $orders->map(fn ($order) => $this->payload($order, $items->get($order->id, collect())))->all();
+        return $this->json(DB::transaction(function () use ($hotelId, $page) {
+            $query = $this->query($hotelId)->orderByDesc('id');
+            $map = function (Collection $orders) {
+                $items = DB::table('order_items')->whereIn('order_id', $orders->pluck('id'))->orderBy('position')
+                    ->get(['order_id', 'product_id', 'product_name', 'unit', 'quantity', 'unit_price', 'line_total'])
+                    ->groupBy('order_id');
+
+                return $orders->map(fn ($order) => $this->payload($order, $items->get($order->id, collect())))->all();
+            };
+
+            return $page ? $this->page($query, $page, $map) : $map($query->get());
         }));
     }
 
@@ -105,7 +122,7 @@ class HotelPortalController extends Controller
             'status' => $order->status,
             'source' => $order->source,
             'notes' => $order->portal_notes,
-            'total' => $order->total / 100,
+            'total' => Money::out($order->total),
             'invoiceNumber' => $order->invoice_number,
             'issuedAt' => $this->isoDate($order->issued_at),
             'createdAt' => $this->isoDate($order->created_at),
@@ -116,8 +133,8 @@ class HotelPortalController extends Controller
                 'productName' => $line->product_name,
                 'unit' => $line->unit,
                 'quantity' => $line->quantity / 1000,
-                'unitPrice' => $line->unit_price / 100,
-                'lineTotal' => $line->line_total / 100,
+                'unitPrice' => Money::out($line->unit_price),
+                'lineTotal' => Money::out($line->line_total),
             ])->all(),
         ];
     }
