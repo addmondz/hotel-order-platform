@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -9,8 +10,6 @@ use Illuminate\Support\Facades\DB;
 
 class TransactionController extends Controller
 {
-    private const TIME_ZONE = 'Asia/Kuala_Lumpur';
-
     public function staff(Request $request, string $id): JsonResponse
     {
         abort_unless($request->user() && $request->user()->customer_id === null, 403, 'Staff access is required.');
@@ -31,7 +30,7 @@ class TransactionController extends Controller
     {
         $month = $request->query('month', now(self::TIME_ZONE)->format('Y-m'));
         abort_unless(is_string($month) && preg_match('/\A[1-9][0-9]{3}-(0[1-9]|1[0-2])\z/', $month) && $month < '9999-12',
-            422, 'Choose a month in YYYY-MM format.');
+            422, __('Choose a month in YYYY-MM format.'));
         $start = CarbonImmutable::parse($month.'-01', self::TIME_ZONE)->startOfDay();
         $end = $start->addMonth();
         $startDate = $start->toDateString();
@@ -89,17 +88,17 @@ class TransactionController extends Controller
             $running = $opening;
             foreach ($entries as &$entry) {
                 $running += $entry['type'] === 'invoice' ? $entry['amount'] : -$entry['amount'];
-                $entry['amount'] /= 100;
-                $entry['balance'] = $running / 100;
+                $entry['amount'] = Money::out($entry['amount']);
+                $entry['balance'] = Money::out($running);
             }
             unset($entry);
 
             return [
                 'month' => $month,
-                'openingBalance' => $opening / 100,
-                'invoicedTotal' => $invoiced / 100,
-                'paidTotal' => $paid / 100,
-                'closingBalance' => $running / 100,
+                'openingBalance' => Money::out($opening),
+                'invoicedTotal' => Money::out($invoiced),
+                'paidTotal' => Money::out($paid),
+                'closingBalance' => Money::out($running),
                 'entries' => $entries,
             ];
         });

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -30,20 +31,23 @@ class PaymentController extends Controller
     {
         $today = now('Asia/Kuala_Lumpur')->toDateString();
         $data = $request->validate([
-            'amount' => ['required', 'regex:/\A[0-9]{1,13}(?:\.[0-9]{1,2})?\z/'],
+            'amount' => ['required', 'string', 'max:20'],
             'paidOn' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.$today],
             'reference' => ['nullable', 'string', 'max:255'],
             'receipt' => ['nullable', 'file', 'max:5120'],
         ], [
-            'amount.regex' => 'Enter a positive MYR amount with up to two decimal places.',
-            'paidOn.before_or_equal' => 'Payment date cannot be in the future.',
-            'receipt.max' => 'The receipt image must not exceed 5 MB.',
+            'paidOn.before_or_equal' => __('Payment date cannot be in the future.'),
+            'receipt.max' => __('The receipt image must not exceed 5 MB.'),
         ]);
 
+        $places = Money::places();
+        if (! preg_match($places === 0 ? '/\A[0-9]{1,13}(?:\.0{1,2})?\z/' : '/\A[0-9]{1,13}(?:\.[0-9]{1,2})?\z/', (string) $data['amount'])) {
+            throw ValidationException::withMessages(['amount' => $places === 0 ? __('Enter a positive amount in whole rupiah.') : __('Enter a positive amount with up to two decimal places.')]);
+        }
         [$whole, $fraction] = array_pad(explode('.', (string) $data['amount'], 2), 2, '');
-        $amount = (int) $whole * 100 + (int) str_pad($fraction, 2, '0');
+        $amount = (int) $whole * Money::factor() + ($places ? (int) str_pad(substr($fraction, 0, $places), $places, '0') : 0);
         if ($amount <= 0) {
-            throw ValidationException::withMessages(['amount' => 'Payment must be greater than zero.']);
+            throw ValidationException::withMessages(['amount' => __('Payment must be greater than zero.')]);
         }
         $order = $this->invoice($id);
         $orderId = (int) $order->id;
@@ -65,7 +69,7 @@ class PaymentController extends Controller
                 $invoice = $this->invoice($id, lock: true);
                 $paid = (int) DB::table('invoice_payments')->where('order_id', $orderId)->sum('amount');
                 $balance = (int) $invoice->total - $paid;
-                abort_if($amount > $balance, 409, 'The payment exceeds the outstanding balance. Refresh the invoice to see the current balance.');
+                abort_if($amount > $balance, 409, __('The payment exceeds the outstanding balance. Refresh the invoice to see the current balance.'));
 
                 DB::table('invoice_payments')->insert([
                     'order_id' => $orderId,
@@ -118,8 +122,8 @@ class PaymentController extends Controller
     {
         $query = DB::table('orders')->where('id', $id);
         $order = ($lock ? $query->lockForUpdate() : $query)->first(['id', 'status', 'total']);
-        abort_unless($order, 404, 'Invoice not found.');
-        abort_unless($order->status === 'invoiced', 409, 'Payments can only be recorded for issued invoices.');
+        abort_unless($order, 404, __('Invoice not found.'));
+        abort_unless($order->status === 'invoiced', 409, __('Payments can only be recorded for issued invoices.'));
 
         return $order;
     }
@@ -130,7 +134,7 @@ class PaymentController extends Controller
         $headers = @getimagesize($file->getPathname());
         if (! $headers || ! isset(self::IMAGE_EXTENSIONS[$mime]) || $headers['mime'] !== $mime
             || $headers[0] < 1 || $headers[1] < 1 || $headers[0] * $headers[1] > 64_000_000) {
-            throw ValidationException::withMessages(['receipt' => 'Upload a valid JPEG, PNG, or WebP receipt image.']);
+            throw ValidationException::withMessages(['receipt' => __('Upload a valid JPEG, PNG, or WebP receipt image.')]);
         }
 
         return $mime;
@@ -149,16 +153,16 @@ class PaymentController extends Controller
         return [
             'payments' => $records->map(fn ($row) => [
                 'id' => (int) $row->id,
-                'amount' => $row->amount / 100,
+                'amount' => Money::out($row->amount),
                 'paidOn' => $row->paid_on,
                 'reference' => $row->reference,
                 'receiptUrl' => $row->receipt_path ? route('invoice-payments.receipt', ['id' => $orderId, 'payment' => $row->id], false) : null,
                 'recordedBy' => $row->username,
                 'createdAt' => CarbonImmutable::parse($row->created_at, 'UTC')->toISOString(),
             ])->all(),
-            'paidTotal' => $paid / 100,
-            'balance' => $balance / 100,
-            'status' => $balance === 0 ? 'paid' : ($paid === 0 ? 'unpaid' : 'partially_paid'),
+            'paidTotal' => Money::out($paid),
+            'balance' => Money::out(max(0, $balance)),
+            'status' => $balance <= 0 ? 'paid' : ($paid === 0 ? 'unpaid' : 'partially_paid'),
         ];
     }
 

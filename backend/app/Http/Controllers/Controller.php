@@ -2,7 +2,88 @@
 
 namespace App\Http\Controllers;
 
+use Carbon\CarbonImmutable;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Http\Request;
+
 abstract class Controller
 {
-    //
+    /** Business time zone for date filters and "this month". */
+    public const TIME_ZONE = 'Asia/Kuala_Lumpur';
+
+    /** Paid amount (stored integer) for the outer `orders` row. */
+    public const PAID_SQL = '(SELECT COALESCE(SUM(invoice_payments.amount), 0) FROM invoice_payments WHERE invoice_payments.order_id = orders.id)';
+
+    /**
+     * limit/offset paging. Returns null when the client did not ask for a page,
+     * so older callers (and form pick lists) still get the full array.
+     *
+     * @return array{0:int,1:int}|null
+     */
+    protected function pageParams(Request $request): ?array
+    {
+        if (! $request->query->has('limit')) {
+            return null;
+        }
+        $limit = (string) $request->query('limit');
+        $offset = (string) $request->query('offset', '0');
+        abort_unless(preg_match('/^\d{1,3}$/D', $limit) && (int) $limit >= 1 && (int) $limit <= 100, 400, __('limit must be between 1 and 100.'));
+        abort_unless(preg_match('/^\d{1,9}$/D', $offset), 400, __('offset must be zero or a positive integer.'));
+
+        return [(int) $limit, (int) $offset];
+    }
+
+    /** One page of rows plus the total that matched, mapped to payloads. */
+    protected function page(Builder $query, array $page, callable $map, array $extra = []): array
+    {
+        [$limit, $offset] = $page;
+        $total = (clone $query)->count();
+        $rows = $query->offset($offset)->limit($limit)->get();
+
+        return ['items' => array_values($map($rows)), 'total' => $total, 'limit' => $limit, 'offset' => $offset] + $extra;
+    }
+
+    protected function searchTerm(Request $request): string
+    {
+        $q = $request->query('q', '');
+
+        return is_string($q) ? mb_substr(trim($q), 0, 100) : '';
+    }
+
+    protected function like(string $term): string
+    {
+        return '%'.addcslashes(mb_strtolower($term), '\\%_').'%';
+    }
+
+    /** Order code search: "#0012", "0012" and "12" all find order 12. */
+    protected function orderIdFromTerm(string $term): ?int
+    {
+        return preg_match('/^#?0*(\d{1,9})$/D', $term, $m) ? (int) $m[1] : null;
+    }
+
+    /** Local business date (YYYY-MM-DD) to the UTC bound used in stored timestamps. */
+    protected function utcBound(mixed $value, bool $end): ?string
+    {
+        if (! is_string($value) || $value === '') {
+            return null;
+        }
+        abort_unless(preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) && checkdate((int) substr($value, 5, 2), (int) substr($value, 8, 2), (int) substr($value, 0, 4)), 400, __('Dates must use YYYY-MM-DD.'));
+        $local = CarbonImmutable::parse($value, self::TIME_ZONE);
+
+        return ($end ? $local->addDay() : $local)->utc()->toDateTimeString();
+    }
+
+    /** SQL that limits `orders` to one display state (open, invoiced = unpaid, partial, paid, cancelled). */
+    protected function whereOrderState(Builder $query, string $state): void
+    {
+        $paid = self::PAID_SQL;
+        match ($state) {
+            'open', 'cancelled' => $query->where('orders.status', $state),
+            'invoiced', 'due' => $query->where('orders.status', 'invoiced')->whereRaw("$paid = 0")->whereRaw("$paid < orders.total"),
+            'partial' => $query->where('orders.status', 'invoiced')->whereRaw("$paid > 0")->whereRaw("$paid < orders.total"),
+            'paid' => $query->where('orders.status', 'invoiced')->whereRaw("$paid >= orders.total"),
+            'all' => null,
+            default => abort(400, __('Unknown status filter.')),
+        };
+    }
 }

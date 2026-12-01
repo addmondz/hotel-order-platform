@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
@@ -53,7 +54,7 @@ class OrderDeskController extends Controller
 
     private function cents(mixed $value): int
     {
-        return $this->scaled($value, 2, 100_000_000, 'Price');
+        return Money::parse($value, 'Price');
     }
 
     private function customer(int $id): object
@@ -70,9 +71,16 @@ class OrderDeskController extends Controller
         ];
     }
 
-    public function listCustomers()
+    public function listCustomers(Request $request)
     {
-        return response()->json(DB::table('customers')->orderBy('name')->orderBy('id')->get());
+        $query = DB::table('customers')->orderBy('name')->orderBy('id');
+        if (($term = $this->searchTerm($request)) !== '') {
+            $like = $this->like($term);
+            $query->where(fn ($q) => $q->whereRaw('LOWER(name) LIKE ?', [$like])->orWhereRaw('LOWER(phone) LIKE ?', [$like])->orWhereRaw('LOWER(notes) LIKE ?', [$like]));
+        }
+        $page = $this->pageParams($request);
+
+        return response()->json($page ? $this->page($query, $page, fn ($rows) => $rows->all(), ['all' => DB::table('customers')->count()]) : $query->get());
     }
 
     public function createCustomer(Request $request)
@@ -95,7 +103,7 @@ class OrderDeskController extends Controller
     {
         $rows = [];
         foreach ($units as $unit) {
-            $rows[] = ['unit' => $unit->unit, 'price' => $unit->price / 100, 'stock' => $unit->stock === null ? null : $unit->stock / 1000];
+            $rows[] = ['unit' => $unit->unit, 'price' => Money::out($unit->price), 'stock' => $unit->stock === null ? null : $unit->stock / 1000];
         }
 
         return [
@@ -104,13 +112,33 @@ class OrderDeskController extends Controller
         ];
     }
 
-    public function listProducts()
+    public function listProducts(Request $request)
     {
-        $units = DB::table('product_units')->orderBy('id')->get()->groupBy('product_id');
+        $query = DB::table('products')->orderBy('name')->orderBy('id');
+        if (($term = $this->searchTerm($request)) !== '') {
+            $like = $this->like($term);
+            $query->where(fn ($q) => $q->whereRaw('LOWER(name) LIKE ?', [$like])->orWhereRaw('LOWER(COALESCE(sku, \'\')) LIKE ?', [$like]));
+        }
+        $counts = null;
+        if (($page = $this->pageParams($request)) !== null) {
+            $counted = clone $query;
+            $counts = [
+                'all' => (clone $counted)->count(),
+                'active' => (clone $counted)->where('active', true)->count(),
+                'inactive' => (clone $counted)->where('active', false)->count(),
+            ];
+        }
+        $active = $request->query('active');
+        if ($active === 'true' || $active === 'false') {
+            $query->where('active', $active === 'true');
+        }
+        $map = function ($products) {
+            $units = DB::table('product_units')->whereIn('product_id', $products->pluck('id'))->orderBy('id')->get()->groupBy('product_id');
 
-        return response()->json(DB::table('products')->orderBy('name')->orderBy('id')->get()->map(
-            fn ($product) => $this->productPayload($product, $units->get($product->id, []))
-        ));
+            return $products->map(fn ($product) => $this->productPayload($product, $units->get($product->id, [])))->all();
+        };
+
+        return response()->json($page ? $this->page($query, $page, $map, ['counts' => $counts]) : $map($query->get()));
     }
 
     public function createProduct(Request $request)
@@ -171,7 +199,7 @@ class OrderDeskController extends Controller
                     abort_if(DB::table('order_items')->join('orders', 'orders.id', '=', 'order_items.order_id')
                         ->where('orders.status', 'open')->where('order_items.product_id', $id)
                         ->where('order_items.unit', $oldUnit->unit)->exists(), 409,
-                        'This unit is used on an open order. Close or edit that order before removing the unit.');
+                        __('This unit is used on an open order. Close or edit that order before removing the unit.'));
                     DB::table('product_units')->where('id', $oldUnit->id)->delete();
                 }
                 foreach ($newUnits as $record) {
@@ -191,15 +219,18 @@ class OrderDeskController extends Controller
     {
         $customer = $this->positiveId($request->query('customerId'), 'Customer ID');
         $this->customer($customer);
-        $rows = DB::table('customer_prices as prices')->join('product_units as units', 'units.id', '=', 'prices.product_unit_id')
+        $query = DB::table('customer_prices as prices')->join('product_units as units', 'units.id', '=', 'prices.product_unit_id')
+            ->join('products', 'products.id', '=', 'units.product_id')
             ->where('prices.customer_id', $customer)
-            ->orderBy('units.product_id')->orderBy('units.unit')
-            ->get(['prices.customer_id', 'units.product_id', 'units.unit', 'prices.price']);
+            ->orderBy('products.name')->orderBy('units.product_id')->orderBy('units.unit')
+            ->select(['prices.customer_id', 'units.product_id', 'products.name as product_name', 'units.unit', 'units.price as base_price', 'prices.price']);
+        $map = fn ($rows) => $rows->map(fn ($r) => [
+            'customerId' => (int) $r->customer_id, 'productId' => (int) $r->product_id, 'productName' => $r->product_name,
+            'unit' => $r->unit, 'price' => Money::out($r->price), 'basePrice' => Money::out($r->base_price),
+        ])->all();
+        $page = $this->pageParams($request);
 
-        return response()->json($rows->map(fn ($r) => [
-            'customerId' => (int) $r->customer_id, 'productId' => (int) $r->product_id,
-            'unit' => $r->unit, 'price' => $r->price / 100,
-        ]));
+        return response()->json($page ? $this->page($query, $page, $map) : $map($query->get()));
     }
 
     private function priceKey(array $input): array
@@ -226,7 +257,7 @@ class OrderDeskController extends Controller
             );
         }, 3);
 
-        return response()->json(['customerId' => $customer, 'productId' => $product, 'unit' => $unit, 'price' => $price / 100]);
+        return response()->json(['customerId' => $customer, 'productId' => $product, 'unit' => $unit, 'price' => Money::out($price)]);
     }
 
     public function deletePrice(Request $request)
@@ -268,8 +299,8 @@ class OrderDeskController extends Controller
         $invoiced = $record->status === 'invoiced';
 
         return [
-            'paidTotal' => $paid / 100,
-            'balance' => $invoiced ? max(0, (int) $record->total - $paid) / 100 : null,
+            'paidTotal' => Money::out($paid),
+            'balance' => $invoiced ? Money::out(max(0, (int) $record->total - $paid)) : null,
             'paymentStatus' => $invoiced ? ((int) $record->total - $paid <= 0 ? 'paid' : ($paid > 0 ? 'partially_paid' : 'unpaid')) : null,
         ];
     }
@@ -289,7 +320,7 @@ class OrderDeskController extends Controller
             'status' => $record->status,
             'source' => $record->source,
             'notes' => $record->notes,
-            'total' => $record->total / 100,
+            'total' => Money::out($record->total),
             'invoiceNumber' => $record->invoice_number,
             'issuedAt' => $this->isoDate($record->issued_at),
             'createdAt' => $this->isoDate($record->created_at),
@@ -305,8 +336,8 @@ class OrderDeskController extends Controller
                 'productName' => $line->product_name,
                 'unit' => $line->unit,
                 'quantity' => $line->quantity / 1000,
-                'unitPrice' => $line->unit_price / 100,
-                'lineTotal' => $line->line_total / 100,
+                'unitPrice' => Money::out($line->unit_price),
+                'lineTotal' => Money::out($line->line_total),
             ])->all();
         }
 
@@ -320,9 +351,74 @@ class OrderDeskController extends Controller
         return $this->orderPayload($record, $includeItems);
     }
 
-    public function listOrders()
+    public function listOrders(Request $request)
     {
-        return response()->json($this->ordersQuery()->orderByDesc('orders.id')->get()->map(fn ($record) => $this->orderPayload($record, false)));
+        $query = $this->ordersQuery();
+        $invoices = $request->query('scope') === 'invoices';
+        if ($invoices) {
+            $query->where('orders.status', 'invoiced')->orderByDesc('orders.issued_at');
+        }
+        $query->orderByDesc('orders.id');
+        $status = $request->query('status', 'all');
+        $this->whereOrderState($query, is_string($status) ? $status : 'all');
+        if (($from = $this->utcBound($request->query('from'), false)) !== null) {
+            $query->where('orders.created_at', '>=', $from);
+        }
+        if (($to = $this->utcBound($request->query('to'), true)) !== null) {
+            $query->where('orders.created_at', '<', $to);
+        }
+        if (($term = $this->searchTerm($request)) !== '') {
+            $like = $this->like($term);
+            $id = $this->orderIdFromTerm($term);
+            $query->where(function ($q) use ($like, $id) {
+                $q->whereRaw('LOWER(orders.customer_name) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(orders.customer_phone) LIKE ?', [$like])
+                    ->orWhereRaw('LOWER(COALESCE(orders.invoice_number, \'\')) LIKE ?', [$like]);
+                if ($id !== null) {
+                    $q->orWhere('orders.id', $id);
+                }
+            });
+        }
+        $map = fn ($rows) => $rows->map(fn ($record) => $this->orderPayload($record, false))->all();
+        $page = $this->pageParams($request);
+
+        return response()->json($page ? $this->page($query, $page, $map) : $map($query->get()));
+    }
+
+    /** Server-side counts and totals for the tiles, chips and navigation badges. */
+    public function orderSummary()
+    {
+        $paid = self::PAID_SQL;
+        $due = "CASE WHEN orders.status = 'invoiced' AND orders.total > $paid THEN orders.total - $paid ELSE 0 END";
+        $monthStart = now(self::TIME_ZONE)->startOfMonth()->utc()->toDateTimeString();
+        $monthEnd = now(self::TIME_ZONE)->startOfMonth()->addMonth()->utc()->toDateTimeString();
+        $row = DB::table('orders')->selectRaw(implode(', ', [
+            'COUNT(*) as all_count',
+            "SUM(CASE WHEN orders.status = 'open' THEN 1 ELSE 0 END) as open_count",
+            "SUM(CASE WHEN orders.status = 'cancelled' THEN 1 ELSE 0 END) as cancelled_count",
+            "SUM(CASE WHEN orders.status = 'invoiced' THEN 1 ELSE 0 END) as invoice_count",
+            "SUM(CASE WHEN orders.status = 'invoiced' AND $paid = 0 AND $paid < orders.total THEN 1 ELSE 0 END) as unpaid_count",
+            "SUM(CASE WHEN orders.status = 'invoiced' AND $paid > 0 AND $paid < orders.total THEN 1 ELSE 0 END) as partial_count",
+            "SUM(CASE WHEN orders.status = 'invoiced' AND $paid >= orders.total THEN 1 ELSE 0 END) as paid_count",
+            "SUM($due) as due_total",
+            "SUM(CASE WHEN orders.status <> 'cancelled' AND orders.created_at >= ? AND orders.created_at < ? THEN orders.total ELSE 0 END) as month_total",
+        ]), [$monthStart, $monthEnd])->first();
+        $n = fn ($v) => (int) ($v ?? 0);
+
+        return response()->json([
+            'orders' => [
+                'counts' => ['all' => $n($row->all_count), 'open' => $n($row->open_count), 'partial' => $n($row->partial_count), 'invoiced' => $n($row->unpaid_count), 'paid' => $n($row->paid_count), 'cancelled' => $n($row->cancelled_count)],
+                'open' => $n($row->open_count),
+                'due' => Money::out($n($row->due_total)),
+                'month' => Money::out($n($row->month_total)),
+            ],
+            'invoices' => [
+                'counts' => ['all' => $n($row->invoice_count), 'due' => $n($row->unpaid_count), 'partial' => $n($row->partial_count), 'paid' => $n($row->paid_count)],
+                'total' => $n($row->invoice_count),
+                'unpaid' => $n($row->unpaid_count) + $n($row->partial_count),
+                'due' => Money::out($n($row->due_total)),
+            ],
+        ]);
     }
 
     public function showOrder(string $id)
@@ -360,22 +456,20 @@ class OrderDeskController extends Controller
     public function updateOrder(Request $request, string $id)
     {
         $orderId = $this->positiveId($id);
-        // Reject edits to locked orders before looking at the request body, so a
-        // locked order gives the same clear answer whatever was sent.
-        $this->assertEditable(DB::table('orders')->where('id', $orderId)->first(['status']) ?? abort(404, 'Order not found.'));
+        $this->assertEditable(DB::table('orders')->where('id', $orderId)->first(['status']) ?? abort(404, __('Order not found.')));
 
         return response()->json($this->writeOrder($this->input($request), (int) $request->user()->id, $orderId));
     }
 
     /**
-     * Only open orders can be edited. Once an invoice is generated (invoiced,
-     * partly paid or paid) the order is locked; payments are recorded separately.
+     * Staff can edit open and invoiced orders (unpaid, partly paid or paid); the
+     * total, balance and payment status are recalculated from the new lines.
+     * Cancelled orders stay closed. Hotel accounts have no edit endpoint.
      */
     private function assertEditable(object $order): void
     {
-        abort_if($order->status === 'invoiced', 409, 'This order has been invoiced and can’t be edited.');
-        abort_if($order->status === 'cancelled', 409, 'This order has been cancelled and can’t be edited.');
-        abort_unless($order->status === 'open', 409, 'Only open orders can be edited.');
+        abort_if($order->status === 'cancelled', 409, __('This order has been cancelled and can’t be edited.'));
+        abort_unless(in_array($order->status, ['open', 'invoiced'], true), 409, __('Only open or invoiced orders can be edited.'));
     }
 
     /**
