@@ -7,6 +7,7 @@ import HotelPortal from './HotelPortal.vue'
 import HotelAccountTools from './HotelAccountTools.vue'
 import InvoicePayments from './InvoicePayments.vue'
 import AppearanceSetting from './ui/AppearanceSetting.vue'
+import ShareOrder from './ui/ShareOrder.vue'
 import Sheet from './ui/Sheet.vue'
 import ConfirmDialog from './ui/ConfirmDialog.vue'
 import TabBar from './ui/TabBar.vue'
@@ -63,6 +64,7 @@ const pricingCustomer = ref('')
 const pricingDraft = ref(null)
 const confirm = ref(null)
 const dateSheet = ref(false)
+const shareSheet = ref(null)
 const loginAlert = ref(null)
 const usernameInput = ref(null)
 const scrolled = useScrolled()
@@ -588,6 +590,7 @@ function confirmAction() {
         <p class="mini" aria-hidden="true">{{ pageTitle }}</p>
         <div class="acts">
           <button v-if="hasSearch" class="icon-button" type="button" aria-label="Search" @click="focusSearch"><Icon name="search" :size="22" /></button>
+          <button v-if="savedOrder" class="icon-button" type="button" aria-label="Share order" @click="shareSheet?.open()"><Icon name="share" :size="22" /></button>
           <button v-if="savedOrder?.status === 'invoiced'" class="icon-button" type="button" aria-label="Print invoice" @click="printInvoice"><Icon name="print" :size="22" /></button>
         </div>
       </header>
@@ -713,10 +716,14 @@ function confirmAction() {
           <div class="order-total"><span>Total</span><strong>{{ money(savedOrder.total) }}</strong></div>
           <p v-if="savedOrder.notes && savedOrder.status !== 'invoiced'" class="document-notes"><strong>Notes</strong><br>{{ savedOrder.notes }}</p>
         </section>
+        <p v-if="savedOrder.status === 'invoiced'" class="lock-note no-print" role="note"><Icon name="lock" :size="18" /><span><strong>Invoiced — locked.</strong> Items, prices and customer can’t be changed. Payments can still be recorded.</span></p>
+        <p v-else-if="savedOrder.status === 'cancelled'" class="lock-note no-print" role="note"><Icon name="lock" :size="18" /><span><strong>Cancelled — locked.</strong> This order can’t be edited or invoiced.</span></p>
         <div v-if="savedOrder.status === 'open'" class="detail-actions no-print">
           <button class="primary block" type="button" :disabled="busy" @click="askMoveOrder('invoice')"><Icon name="file" /> Generate invoice</button>
           <button class="secondary block" type="button" :disabled="busy" @click="editOrder"><Icon name="edit" /> Edit order</button>
         </div>
+        <div class="share-block no-print"><button class="secondary block" type="button" @click="shareSheet?.open()"><Icon name="share" /> Share order</button></div>
+        <ShareOrder ref="shareSheet" :order="savedOrder" :from="sellerName" allow-customer />
         <InvoicePayments v-if="savedOrder.status === 'invoiced'" :key="savedOrder.id" :order-id="savedOrder.id" @sign-in-needed="sessionEnded" @changed="paymentsChanged" />
         <section v-if="savedOrder.createdBy" class="panel activity-summary no-print" aria-label="Staff activity">
           <h2>Staff activity</h2>

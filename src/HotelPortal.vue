@@ -5,6 +5,7 @@ import BrandLogo from './BrandLogo.vue'
 import TransactionHistory from './TransactionHistory.vue'
 import TabBar from './ui/TabBar.vue'
 import AppearanceSetting from './ui/AppearanceSetting.vue'
+import ShareOrder from './ui/ShareOrder.vue'
 import { useScrolled } from './ui/useScrolled'
 import { api, collection, resource } from './api'
 import { date, money, orderCode, orderState, plural, stateLabel } from './format'
@@ -60,6 +61,7 @@ const filteredProducts = computed(() => {
 const lineTotal = row => Math.round(Math.round(Number(row.price) * 100) * Math.round(Number(row.quantity) * 1000) / 1000) / 100
 const estimate = computed(() => cart.value.reduce((total, line) => total + Math.round(lineTotal(line) * 100), 0) / 100)
 const controlsBusy = computed(() => props.busy || pending.value)
+const shareSheet = ref(null)
 const detailState = computed(() => orderState(details.value))
 
 async function act(run) {
@@ -180,6 +182,7 @@ function printOrder() { window.print() }
         <span v-else class="topbar-brand"><span class="brand-symbol" aria-hidden="true">O</span><span class="wm">OrderDesk</span></span>
         <p class="mini" aria-hidden="true">{{ title }}</p>
         <div class="acts">
+          <button v-if="details" class="icon-button" type="button" aria-label="Share order" @click="shareSheet?.open()"><Icon name="share" :size="22" /></button>
           <button v-if="details?.status === 'invoiced'" class="icon-button" type="button" aria-label="Print invoice" @click="printOrder"><Icon name="print" :size="22" /></button>
         </div>
       </header>
@@ -330,6 +333,9 @@ function printOrder() { window.print() }
           <div v-if="details.status === 'invoiced' && details.balance != null" class="order-total paid-line"><span>{{ details.balance > 0 ? 'Balance due' : 'Paid in full' }}</span><strong :class="{ 'due-text': details.balance > 0 }">{{ money(details.balance) }}</strong></div>
           <p v-if="details.notes && details.status !== 'invoiced'" class="document-notes"><strong>Your notes</strong><br>{{ details.notes }}</p>
         </section>
+        <p v-if="details.status === 'invoiced'" class="lock-note no-print" role="note"><Icon name="lock" :size="18" /><span><strong>Invoiced — locked.</strong> Your supplier has issued the invoice, so this order can’t be changed.</span></p>
+        <div class="share-block no-print"><button class="secondary block" type="button" @click="shareSheet?.open()"><Icon name="share" /> Share order</button></div>
+        <ShareOrder ref="shareSheet" :order="details" />
       </template>
 
       <!-- Account -->
