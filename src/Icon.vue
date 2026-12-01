@@ -1,9 +1,7 @@
 <script setup>
 import { icons } from './icons'
-defineProps({ name: String })
+defineProps({ name: String, size: { type: [Number, String], default: 20 } })
 </script>
 <template>
-  <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-    <path :d="icons[name]" />
-  </svg>
+  <svg class="icon" viewBox="0 0 24 24" :width="size" :height="size" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" v-html="icons[name]"></svg>
 </template>
