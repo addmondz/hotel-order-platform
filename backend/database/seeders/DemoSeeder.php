@@ -19,7 +19,7 @@ class DemoSeeder extends Seeder
 {
     public const MARKER = 'demo_seeded';
 
-    /** [sku, name, [[unit, price in rupiah], ...]] */
+    /** [sku, name, [[unit, price in rupiah], ...]]. Codes: first letter + 4 digits, numbered per letter in list order (the rule of the 2026_12_04 renumbering migration). */
     public const PRODUCTS = [
         ['H0001', 'Handuk Mandi 70×140 cm', [['pcs', 65000], ['lusin', 720000]]],
         ['H0002', 'Handuk Tangan 40×70 cm', [['pcs', 25000], ['lusin', 270000]]],
