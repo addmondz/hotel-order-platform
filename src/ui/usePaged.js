@@ -6,7 +6,9 @@ import { onBeforeUnmount, ref, shallowRef } from 'vue'
 // Optional `filters` ({ get, set }) keeps status/q/from/to in the URL too, so a
 // filtered list survives a reload and can be shared. Empty and 'all' values are left out.
 // Rows are de-duplicated by `key` when pages are appended (new rows arriving
-// between pages shift the offsets).
+// between pages shift the offsets). The next page is asked for at the server
+// offset (rows received so far), never at the de-duplicated count, and an empty
+// page ends the list, so a shifted list can't re-request the same offset forever.
 export const PER_PAGE_OPTIONS = [25, 50, 100]
 export const MOBILE_PAGE = 20
 const desktopQuery = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(min-width: 640px)') : null
@@ -22,10 +24,13 @@ export function usePaged(fetchPage, { urlSync = true, filters = null, key = 'id'
   const error = ref('')
   const page = ref(1)
   const per = ref(25)
+  const hasMore = ref(false)
   let request = 0
   let active = false
+  let nextOffset = 0
 
-  function readUrl() {
+  // `reset` (back/forward): filters missing from the URL go back to their defaults.
+  function readUrl({ reset = false } = {}) {
     const q = new URLSearchParams(window.location.search)
     const p = Number(q.get('page'))
     const n = Number(q.get('per'))
@@ -33,11 +38,16 @@ export function usePaged(fetchPage, { urlSync = true, filters = null, key = 'id'
     per.value = PER_PAGE_OPTIONS.includes(n) ? n : 25
     if (filters) {
       const values = {}
-      for (const name of Object.keys(filters.get())) if (q.has(name)) values[name] = q.get(name)
+      for (const name of Object.keys(filters.get())) {
+        if (q.has(name)) values[name] = q.get(name)
+        else if (reset) values[name] = name === 'status' ? 'all' : ''
+      }
       if (Object.keys(values).length) filters.set(values)
     }
   }
-  function writeUrl() {
+  // `push`: a user change (filter, search, page, rows per page) gets its own history entry,
+  // so Back/Forward step through list states; loads and returns from a detail replace.
+  function writeUrl(push = false) {
     if (!urlSync || !active) return
     const q = new URLSearchParams(window.location.search)
     if (isDesktop.value && (page.value > 1 || per.value !== 25)) { q.set('page', String(page.value)); q.set('per', String(per.value)) }
@@ -51,7 +61,9 @@ export function usePaged(fetchPage, { urlSync = true, filters = null, key = 'id'
     }
     const search = q.toString()
     const url = window.location.pathname + (search ? '?' + search : '')
-    if (url !== window.location.pathname + window.location.search) window.history.replaceState(window.history.state, '', url)
+    if (url === window.location.pathname + window.location.search) return
+    if (push) window.history.pushState(null, '', url)
+    else window.history.replaceState(window.history.state, '', url)
   }
 
   async function fetchInto(offset, limit, append) {
@@ -69,6 +81,8 @@ export function usePaged(fetchPage, { urlSync = true, filters = null, key = 'id'
         items.value = rows
       }
       total.value = Math.max(Number(data?.total ?? rows.length), append ? items.value.length : 0)
+      nextOffset = offset + rows.length
+      hasMore.value = rows.length > 0 && nextOffset < total.value
       extra.value = data ?? {}
       loaded.value = true
       // A page past the end (?page=99, or rows deleted meanwhile): go to the last page.
@@ -87,35 +101,32 @@ export function usePaged(fetchPage, { urlSync = true, filters = null, key = 'id'
   }
 
   // Desktop: one page. Phone: the first 20 rows.
-  function reload({ keepPage = false } = {}) {
+  function reload({ keepPage = false, push = false } = {}) {
     active = true
     if (!keepPage) page.value = 1
-    if (isDesktop.value) {
-      writeUrl()
-      return fetchInto((page.value - 1) * per.value, per.value, false)
-    }
-    writeUrl()
+    writeUrl(push)
+    if (isDesktop.value) return fetchInto((page.value - 1) * per.value, per.value, false)
     return fetchInto(0, MOBILE_PAGE, false)
   }
-  // First visit to a list: honour ?page=&per= from the URL.
-  function start() {
+  // First visit to a list (or Back/Forward to it): honour ?page=&per= and the filters in the URL.
+  function start({ reset = false } = {}) {
     active = true
-    readUrl()
+    readUrl({ reset })
     return reload({ keepPage: true })
   }
   function more() {
-    if (loading.value || items.value.length >= total.value) return
-    return fetchInto(items.value.length, MOBILE_PAGE, true)
+    if (loading.value || !hasMore.value) return
+    return fetchInto(nextOffset, MOBILE_PAGE, true)
   }
   function goTo(n) {
     const last = Math.max(1, Math.ceil(total.value / per.value))
     page.value = Math.min(Math.max(1, n), last)
-    return reload({ keepPage: true })
+    return reload({ keepPage: true, push: true })
   }
   function setPer(n) {
     per.value = PER_PAGE_OPTIONS.includes(Number(n)) ? Number(n) : 25
     page.value = 1
-    return reload({ keepPage: true })
+    return reload({ keepPage: true, push: true })
   }
   // Replace one row in place after an edit, without losing the loaded pages.
   function patch(row, key = 'id') {
@@ -136,8 +147,10 @@ export function usePaged(fetchPage, { urlSync = true, filters = null, key = 'id'
     items.value = []
     total.value = 0
     loaded.value = false
+    hasMore.value = false
+    nextOffset = 0
   }
   onBeforeUnmount(() => { request++ })
 
-  return { items, total, extra, loading, loaded, error, page, per, reload, start, more, goTo, setPer, patch, leave, resume, clear, writeUrl }
+  return { items, total, extra, loading, loaded, error, page, per, hasMore, reload, start, more, goTo, setPer, patch, leave, resume, clear, writeUrl }
 }

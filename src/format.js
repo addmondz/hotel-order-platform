@@ -78,3 +78,15 @@ export function orderState(order) {
 const stateLabels = { open: 'Open', invoiced: 'Invoiced', partial: 'Partially paid', paid: 'Paid', cancelled: 'Cancelled' }
 export const stateLabel = state => t(stateLabels[state] || state)
 export { tn as plural } from './i18n'
+
+// What is still owed on an order or invoice, or what was paid on top of the total.
+// { kind: 'due' | 'credit' | '', amount }
+export function balanceInfo(order) {
+  const over = Number(order?.overpaid) || 0
+  if (over > 0) return { kind: 'credit', amount: over }
+  if (order?.status === 'invoiced') {
+    const due = Number(order.balance ?? order.total)
+    if (due > 0) return { kind: 'due', amount: due }
+  }
+  return { kind: '', amount: 0 }
+}
