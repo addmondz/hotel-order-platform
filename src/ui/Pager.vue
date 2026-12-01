@@ -8,8 +8,10 @@ import { PER_PAGE_OPTIONS } from './usePaged'
 const props = defineProps({ page: Number, per: Number, total: Number, loading: Boolean, label: String })
 const emit = defineEmits(['go', 'per'])
 const pages = computed(() => Math.max(1, Math.ceil(props.total / props.per)))
-const from = computed(() => (props.total ? (props.page - 1) * props.per + 1 : 0))
-const to = computed(() => Math.min(props.total, props.page * props.per))
+// Never "2.451–72 of 72": the range is clamped to the last page.
+const shownPage = computed(() => Math.min(Math.max(1, props.page), pages.value))
+const from = computed(() => (props.total ? (shownPage.value - 1) * props.per + 1 : 0))
+const to = computed(() => Math.min(props.total, shownPage.value * props.per))
 const fmt = n => Number(n).toLocaleString(intlLocale())
 // 1 … 4 5 6 … 12
 const numbers = computed(() => {

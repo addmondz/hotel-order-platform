@@ -14,8 +14,11 @@ const group = digits => digits.replace(/\B(?=(\d{3})+(?!\d))/g, '.')
 const shown = computed(() => {
   const raw = model.value === null || model.value === undefined ? '' : String(model.value)
   if (!idr.value) return raw
-  const digits = raw.replace(/\D/g, '').replace(/^0+(?=\d)/, '')
-  return digits ? group(digits) : ''
+  // A saved amount with sen ("12.75" from MYR days) shows as "12,75", untouched until edited.
+  const [whole, frac] = raw.split('.')
+  const digits = whole.replace(/\D/g, '').replace(/^0+(?=\d)/, '')
+  const sen = (frac || '').replace(/\D/g, '').replace(/0+$/, '')
+  return digits || sen ? group(digits || '0') + (sen ? ',' + sen.padEnd(2, '0') : '') : ''
 })
 const hint = computed(() => {
   if (props.placeholder === '' || props.placeholder == null) return ''
@@ -35,8 +38,11 @@ async function onInput(e) {
   }
   // Keep the caret after the same number of digits once dots are re-inserted.
   const caret = el.selectionStart ?? el.value.length
-  const digitsBefore = el.value.slice(0, caret).replace(/\D/g, '').length
-  const digits = el.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '').slice(0, 12)
+  // Rupiah are whole: anything after a comma is dropped once the amount is edited.
+  const comma = el.value.indexOf(',')
+  const typed = comma >= 0 ? el.value.slice(0, comma) : el.value
+  const digitsBefore = typed.slice(0, caret).replace(/\D/g, '').length
+  const digits = typed.replace(/\D/g, '').replace(/^0+(?=\d)/, '').slice(0, 9)
   model.value = digits
   const text = digits ? group(digits) : ''
   el.value = text
