@@ -33,6 +33,15 @@ foreach ([
     Route::get($path, $spa);
 }
 Route::redirect('/login', '/');
+// Brand icons are generated into public/dist by the frontend build; browsers ask for them at the root.
+foreach (['/favicon.ico' => 'favicon.ico', '/apple-touch-icon.png' => 'apple-touch-icon.png', '/apple-touch-icon-precomposed.png' => 'apple-touch-icon.png'] as $url => $file) {
+    Route::get($url, function () use ($file) {
+        $path = public_path('dist/'.$file);
+        abort_unless(is_file($path), 404);
+
+        return response()->file($path, ['Cache-Control' => 'public, max-age=86400']);
+    });
+}
 
 Route::prefix('api')->group(function () {
     Route::get('/csrf', [StaffAuthController::class, 'csrf']);

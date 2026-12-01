@@ -115,6 +115,8 @@ class HotelPortalAuthTest extends TestCase
         $dir = sys_get_temp_dir().'/orderdesk-spa-test-'.bin2hex(random_bytes(8));
         File::makeDirectory($dir.'/dist', 0700, true);
         File::put($dir.'/dist/index.html', '<!doctype html><title>OrderDesk test build</title>');
+        File::put($dir.'/dist/favicon.ico', 'ico');
+        File::put($dir.'/dist/apple-touch-icon.png', 'png');
         $this->app->usePublicPath($dir);
 
         try {
@@ -123,6 +125,8 @@ class HotelPortalAuthTest extends TestCase
             }
             $this->get('/customer/unknown')->assertNotFound()->assertSee('Back to sign in');
             $this->get('/login')->assertRedirect('/');
+            $this->get('/favicon.ico')->assertOk();
+            $this->get('/apple-touch-icon.png')->assertOk();
             $this->getJson('/api/unknown')->assertNotFound();
         } finally {
             File::deleteDirectory($dir);
