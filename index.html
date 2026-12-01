@@ -6,6 +6,16 @@
     <meta name="theme-color" content="#0f4c45" />
     <meta name="description" content="OrderDesk ordering and invoicing." />
     <title>OrderDesk</title>
+    <script>
+      // Apply the saved appearance before first paint. Default is light; dark only when chosen, or "system" on a dark device.
+      (function () {
+        var t = null
+        try { t = localStorage.getItem('orderdesk-theme') } catch (e) {}
+        if (t !== 'dark' && t !== 'system') t = 'light'
+        var dark = t === 'dark' || (t === 'system' && !!window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches)
+        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light')
+      })()
+    </script>
   </head>
   <body>
     <div id="app"></div>
