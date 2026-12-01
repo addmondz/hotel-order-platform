@@ -18,7 +18,7 @@ let fontsReady = null
 // Measure with the real font, never the fallback, or page breaks come out wrong.
 export function loadNotaFonts() {
   fontsReady ??= document.fonts
-    ? Promise.all(['400', '600', '700'].map(w => document.fonts.load(w + ' 9pt "OD Plex Mono"', 'Rp 0 NOTA Āā'))).catch(() => {}).then(() => document.fonts.ready)
+    ? Promise.all(['400', '600', '700', 'italic 400'].map(w => document.fonts.load(w + ' 9pt "OD Plex Mono"', 'Rp 0 NOTA Āā'))).catch(() => {}).then(() => document.fonts.ready)
     : Promise.resolve()
   return fontsReady
 }
