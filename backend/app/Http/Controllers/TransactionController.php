@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\BusinessTime;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -28,10 +29,10 @@ class TransactionController extends Controller
 
     private function transactions(Request $request, int $customerId, bool $isStaff): JsonResponse
     {
-        $month = $request->query('month', now(self::TIME_ZONE)->format('Y-m'));
+        $month = $request->query('month', now(BusinessTime::zone())->format('Y-m'));
         abort_unless(is_string($month) && preg_match('/\A[1-9][0-9]{3}-(0[1-9]|1[0-2])\z/', $month) && $month < '9999-12',
             422, __('Choose a month in YYYY-MM format.'));
-        $start = CarbonImmutable::parse($month.'-01', self::TIME_ZONE)->startOfDay();
+        $start = CarbonImmutable::parse($month.'-01', BusinessTime::zone())->startOfDay();
         $end = $start->addMonth();
         $startDate = $start->toDateString();
         $endDate = $end->toDateString();
@@ -61,7 +62,7 @@ class TransactionController extends Controller
                 $invoiced += (int) $row->total;
                 $entries[] = [
                     'type' => 'invoice',
-                    'date' => CarbonImmutable::parse($row->issued_at, 'UTC')->tz(self::TIME_ZONE)->toDateString(),
+                    'date' => CarbonImmutable::parse($row->issued_at, 'UTC')->tz(BusinessTime::zone())->toDateString(),
                     'id' => (int) $row->id, 'orderId' => (int) $row->id, 'invoiceNumber' => $row->invoice_number,
                     'amount' => (int) $row->total,
                 ];

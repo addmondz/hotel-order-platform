@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\BusinessTime;
 use App\Support\Money;
+use App\Support\ProductCode;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
@@ -70,7 +72,38 @@ class OrderDeskController extends Controller
             'name' => $this->field($input['name'] ?? null, 'Customer name', 150, true),
             'phone' => $this->field($input['phone'] ?? null, 'Phone', 50),
             'notes' => $this->field($input['notes'] ?? null, 'Notes', 2000),
+            'code' => mb_strtoupper($this->field($input['code'] ?? null, 'Customer code', 16)),
+            'address' => $this->field($input['address'] ?? null, 'Address', 500),
         ];
+    }
+
+    /**
+     * Save a customer. An empty code becomes PLG-0013 (id padded to 4), the
+     * fallback printed on invoices; codes are unique regardless of case.
+     */
+    private function saveCustomer(array $data, ?int $id = null): int
+    {
+        try {
+            return DB::transaction(function () use ($data, $id) {
+                if ($data['code'] !== '') {
+                    abort_if(DB::table('customers')->whereRaw('UPPER(code) = ?', [$data['code']])->where('id', '!=', $id ?? 0)->exists(), 409, __('This customer code is already in use.'));
+                } else {
+                    $data['code'] = null;
+                }
+                if ($id === null) {
+                    $id = DB::table('customers')->insertGetId($data);
+                } else {
+                    DB::table('customers')->where('id', $id)->update($data);
+                }
+                if ($data['code'] === null) {
+                    DB::table('customers')->where('id', $id)->update(['code' => sprintf('PLG-%04d', $id)]);
+                }
+
+                return $id;
+            }, 3);
+        } catch (UniqueConstraintViolationException) {
+            abort(409, __('This customer code is already in use.'));
+        }
     }
 
     public function listCustomers(Request $request)
@@ -78,7 +111,8 @@ class OrderDeskController extends Controller
         $query = DB::table('customers')->orderBy('name')->orderBy('id');
         if (($term = $this->searchTerm($request)) !== '') {
             $like = $this->like($term);
-            $query->where(fn ($q) => $q->whereRaw('LOWER(name) LIKE ?', [$like])->orWhereRaw('LOWER(phone) LIKE ?', [$like])->orWhereRaw('LOWER(notes) LIKE ?', [$like]));
+            $query->where(fn ($q) => $q->whereRaw('LOWER(name) LIKE ?', [$like])->orWhereRaw('LOWER(phone) LIKE ?', [$like])->orWhereRaw('LOWER(notes) LIKE ?', [$like])
+                ->orWhereRaw('LOWER(COALESCE(code, \'\')) LIKE ?', [$like])->orWhereRaw('LOWER(COALESCE(address, \'\')) LIKE ?', [$like]));
         }
         $page = $this->pageParams($request);
 
@@ -87,7 +121,7 @@ class OrderDeskController extends Controller
 
     public function createCustomer(Request $request)
     {
-        $id = DB::table('customers')->insertGetId($this->customerData($this->input($request)));
+        $id = $this->saveCustomer($this->customerData($this->input($request)));
 
         return response()->json($this->customer($id), 201);
     }
@@ -96,7 +130,7 @@ class OrderDeskController extends Controller
     {
         $id = $this->positiveId($id);
         $this->customer($id);
-        DB::table('customers')->where('id', $id)->update($this->customerData($this->input($request)));
+        $this->saveCustomer($this->customerData($this->input($request)), $id);
 
         return response()->json($this->customer($id));
     }
@@ -164,7 +198,8 @@ class OrderDeskController extends Controller
             'active' => $input['active'] ?? true,
         ];
         if ($newProduct['sku'] === '') {
-            $newProduct['sku'] = null;
+            // An empty code gets the next free one for the name's first letter (B0065).
+            $newProduct['sku'] = ProductCode::next($newProduct['name']);
         }
         $newUnits = [];
         $current = $id === null ? collect() : DB::table('product_units')->where('product_id', $id)->pluck('price', 'unit');
@@ -333,6 +368,8 @@ class OrderDeskController extends Controller
             'customerId' => (int) $record->customer_id,
             'customerName' => $record->customer_name,
             'customerPhone' => $record->customer_phone,
+            'customerCode' => self::customerCode($record),
+            'customerAddress' => $record->customer_address ?? null,
             'status' => $record->status,
             'source' => $record->source,
             'notes' => $record->notes,
@@ -350,6 +387,7 @@ class OrderDeskController extends Controller
             $result['items'] = DB::table('order_items')->where('order_id', $record->id)->orderBy('position')->get()->map(fn ($line) => [
                 'productId' => (int) $line->product_id,
                 'productName' => $line->product_name,
+                'productSku' => $line->product_sku ?? null,
                 'unit' => $line->unit,
                 'quantity' => $line->quantity / 1000,
                 'unitPrice' => Money::out($line->unit_price),
@@ -358,6 +396,12 @@ class OrderDeskController extends Controller
         }
 
         return $result;
+    }
+
+    /** Customer code snapshot on the order, or the PLG-0013 fallback. */
+    public static function customerCode(object $record): string
+    {
+        return ($record->customer_code ?? '') !== '' ? $record->customer_code : sprintf('PLG-%04d', $record->customer_id);
     }
 
     private function order(int $id, bool $includeItems = true): array
@@ -406,8 +450,8 @@ class OrderDeskController extends Controller
     {
         $paid = self::PAID_SQL;
         $due = "CASE WHEN orders.status = 'invoiced' AND orders.total > $paid THEN orders.total - $paid ELSE 0 END";
-        $monthStart = now(self::TIME_ZONE)->startOfMonth()->utc()->toDateTimeString();
-        $monthEnd = now(self::TIME_ZONE)->startOfMonth()->addMonth()->utc()->toDateTimeString();
+        $monthStart = now(BusinessTime::zone())->startOfMonth()->utc()->toDateTimeString();
+        $monthEnd = now(BusinessTime::zone())->startOfMonth()->addMonth()->utc()->toDateTimeString();
         $row = DB::table('orders')->selectRaw(implode(', ', [
             'COUNT(*) as all_count',
             "SUM(CASE WHEN orders.status = 'open' THEN 1 ELSE 0 END) as open_count",
@@ -622,6 +666,8 @@ class OrderDeskController extends Controller
                 // An unchanged line keeps its stored total, so re-saving never re-rounds it.
                 $line['line_total'] = $oldTotals[$p][$u][$line['quantity'].'@'.$line['unit_price']] ?? Money::lineTotal($line['quantity'], $line['unit_price']);
                 $line['product_name'] = $product->name;
+                $line['product_sku'] = $product->sku;
+                abort_if($line['line_total'] > Money::maxTotal(), 422, __('Total is too large. A line or order total can be at most :max.', ['max' => Money::format(Money::maxTotal())]));
                 $line['position'] = $position;
                 $total += $line['line_total'];
                 $lines[] = $line;
@@ -630,7 +676,9 @@ class OrderDeskController extends Controller
             $order = [
                 'customer_id' => $customerId, 'customer_name' => $customer->name, 'customer_phone' => $customer->phone,
                 'notes' => $notes, 'total' => $total, 'updated_at' => $at, 'updated_by' => $userId,
+                'customer_code' => $customer->code ?? null, 'customer_address' => ($customer->address ?? '') === '' ? null : $customer->address,
             ];
+            abort_if($total > Money::maxTotal(), 422, __('Total is too large. A line or order total can be at most :max.', ['max' => Money::format(Money::maxTotal())]));
             if ($old) {
                 $order['revision'] = (int) $old->revision + 1;
                 DB::table('orders')->where('id', $orderId)->update($order);

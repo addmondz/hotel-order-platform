@@ -2,15 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\BusinessTime;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
 
 abstract class Controller
 {
-    /** Business time zone for date filters and "this month". */
-    public const TIME_ZONE = 'Asia/Kuala_Lumpur';
-
     /** Paid amount (stored integer) for the outer `orders` row. */
     public const PAID_SQL = '(SELECT COALESCE(SUM(invoice_payments.amount), 0) FROM invoice_payments WHERE invoice_payments.order_id = orders.id)';
 
@@ -79,7 +77,7 @@ abstract class Controller
             return null;
         }
         abort_unless(preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) && checkdate((int) substr($value, 5, 2), (int) substr($value, 8, 2), (int) substr($value, 0, 4)), 400, __('Dates must use YYYY-MM-DD.'));
-        $local = CarbonImmutable::parse($value, self::TIME_ZONE);
+        $local = CarbonImmutable::parse($value, BusinessTime::zone());
 
         return ($end ? $local->addDay() : $local)->utc()->toDateTimeString();
     }

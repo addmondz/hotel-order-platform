@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Support\BusinessTime;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -29,7 +30,7 @@ class PaymentController extends Controller
 
     public function store(Request $request, string $id): JsonResponse
     {
-        $today = now('Asia/Kuala_Lumpur')->toDateString();
+        $today = now(BusinessTime::zone())->toDateString();
         $data = $request->validate([
             'amount' => ['required', 'string', 'max:20'],
             'paidOn' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.$today],
