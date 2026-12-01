@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Middleware\SetLocale;
+use App\Support\BusinessTime;
 use App\Support\Money;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -11,15 +12,28 @@ use Illuminate\Support\Facades\DB;
 /** Business-wide settings. Every signed-in account can read them; only staff can change them. */
 class SettingsController extends Controller
 {
+    /** Seller details printed on invoices: setting key => [API field, max length]. */
+    private const BUSINESS = ['business_name', 'business_phone', 'business_address'];
+
+    private const BUSINESS_FIELDS = ['businessName' => ['business_name', 'Business name', 120], 'businessPhone' => ['business_phone', 'Business phone', 80], 'businessAddress' => ['business_address', 'Business address', 300]];
+
     private function payload(): array
     {
-        $language = DB::table('settings')->where('key', 'language')->value('value');
+        $values = DB::table('settings')->whereIn('key', ['language', ...self::BUSINESS])->pluck('value', 'key');
+        $language = $values['language'] ?? null;
 
         return [
             'currency' => Money::currency(),
             'currencies' => array_keys(Money::CURRENCIES),
             'language' => in_array($language, SetLocale::LOCALES, true) ? $language : 'id',
             'languages' => SetLocale::LOCALES,
+            'timezone' => BusinessTime::zone(),
+            'timezoneLabel' => BusinessTime::label(),
+            'timezones' => BusinessTime::ZONES,
+            // Seller block on the printed invoice (Settings > Business).
+            'businessName' => (string) ($values['business_name'] ?? ''),
+            'businessPhone' => (string) ($values['business_phone'] ?? ''),
+            'businessAddress' => (string) ($values['business_address'] ?? ''),
         ];
     }
 
@@ -35,6 +49,21 @@ class SettingsController extends Controller
             $currency = $input['currency'];
             abort_unless(is_string($currency) && array_key_exists($currency, Money::CURRENCIES), 400, __('Choose IDR or MYR.'));
             $this->changeCurrency($currency);
+        }
+        if (array_key_exists('timezone', $input)) {
+            abort_unless(is_string($input['timezone']) && array_key_exists($input['timezone'], BusinessTime::ZONES), 400, __('Choose a supported time zone.'));
+            DB::table('settings')->updateOrInsert(['key' => 'timezone'], ['value' => $input['timezone']]);
+            BusinessTime::forget();
+        }
+        foreach (self::BUSINESS_FIELDS as $field => [$key, $label, $max]) {
+            if (! array_key_exists($field, $input)) {
+                continue;
+            }
+            $value = $input[$field] ?? '';
+            abort_unless(is_string($value), 400, __(':label must be text.', ['label' => __($label)]));
+            $value = trim(preg_replace('/[ \t]+/', ' ', str_replace("\r", '', $value)));
+            abort_if(mb_strlen($value) > $max, 400, __(':label must be at most :max characters.', ['label' => __($label), 'max' => $max]));
+            DB::table('settings')->updateOrInsert(['key' => $key], ['value' => $value]);
         }
         if (array_key_exists('language', $input)) {
             abort_unless(in_array($input['language'], SetLocale::LOCALES, true), 400, __('Choose id or en.'));

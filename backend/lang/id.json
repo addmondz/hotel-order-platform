@@ -74,5 +74,14 @@
  "Customer ID": "ID pelanggan",
  "Product ID": "ID produk",
  "Order version": "Versi pesanan",
- "Quantity": "Jumlah barang"
+ "Quantity": "Jumlah barang",
+ "Customer code": "Kode pelanggan",
+ "Address": "Alamat",
+ "This customer code is already in use.": "Kode pelanggan ini sudah dipakai.",
+ "No free product code is left for the letter :letter.": "Tidak ada lagi kode barang kosong untuk huruf :letter.",
+ "Total is too large. A line or order total can be at most :max.": "Total terlalu besar. Jumlah per baris atau total pesanan paling banyak :max.",
+ "Choose a supported time zone.": "Pilih zona waktu yang didukung.",
+ "Business name": "Nama usaha",
+ "Business phone": "Telepon usaha",
+ "Business address": "Alamat usaha"
 }

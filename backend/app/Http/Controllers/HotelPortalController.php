@@ -66,7 +66,7 @@ class HotelPortalController extends Controller
             $query = $this->query($hotelId)->orderByDesc('id');
             $map = function (Collection $orders) {
                 $items = DB::table('order_items')->whereIn('order_id', $orders->pluck('id'))->orderBy('position')
-                    ->get(['order_id', 'product_id', 'product_name', 'unit', 'quantity', 'unit_price', 'line_total'])
+                    ->get(['order_id', 'product_id', 'product_name', 'product_sku', 'unit', 'quantity', 'unit_price', 'line_total'])
                     ->groupBy('order_id');
 
                 return $orders->map(fn ($order) => $this->payload($order, $items->get($order->id, collect())))->all();
@@ -92,7 +92,7 @@ class HotelPortalController extends Controller
     private function query(int $hotelId): Builder
     {
         return DB::table('orders')->where('customer_id', $hotelId)
-            ->select(['id', 'customer_id', 'customer_name', 'status', 'source', 'portal_notes', 'total', 'invoice_number', 'issued_at', 'created_at', 'updated_at'])
+            ->select(['id', 'customer_id', 'customer_name', 'customer_phone', 'customer_code', 'customer_address', 'status', 'source', 'portal_notes', 'total', 'invoice_number', 'issued_at', 'created_at', 'updated_at'])
             ->selectSub(OrderDeskController::paidCentsQuery(), 'paid_cents')
             ->selectSub(OrderDeskController::revisedAtQuery(), 'revised_at');
     }
@@ -103,9 +103,13 @@ class HotelPortalController extends Controller
             $order = $this->query($hotelId)->where('id', $id)->first();
             abort_unless($order, 404, 'Order not found.');
             $items = DB::table('order_items')->where('order_id', $order->id)->orderBy('position')
-                ->get(['product_id', 'product_name', 'unit', 'quantity', 'unit_price', 'line_total']);
+                ->get(['product_id', 'product_name', 'product_sku', 'unit', 'quantity', 'unit_price', 'line_total']);
+            $payload = $this->payload($order, $items);
+            // Payments for the printed invoice (date, amount, reference only; receipts stay staff-only).
+            $payload['payments'] = $order->status === 'invoiced' ? DB::table('invoice_payments')->where('order_id', $order->id)->orderBy('paid_on')->orderBy('id')
+                ->get(['amount', 'paid_on', 'reference'])->map(fn ($p) => ['amount' => Money::out($p->amount), 'paidOn' => $p->paid_on, 'reference' => $p->reference])->all() : [];
 
-            return $this->payload($order, $items);
+            return $payload;
         });
     }
 
@@ -120,6 +124,9 @@ class HotelPortalController extends Controller
             'id' => (int) $order->id,
             'customerId' => (int) $order->customer_id,
             'customerName' => $order->customer_name,
+            'customerPhone' => $order->customer_phone ?? null,
+            'customerCode' => OrderDeskController::customerCode($order),
+            'customerAddress' => $order->customer_address ?? null,
             'status' => $order->status,
             'source' => $order->source,
             'notes' => $order->portal_notes,
@@ -132,6 +139,7 @@ class HotelPortalController extends Controller
             'items' => $items->map(fn ($line) => [
                 'productId' => (int) $line->product_id,
                 'productName' => $line->product_name,
+                'productSku' => $line->product_sku ?? null,
                 'unit' => $line->unit,
                 'quantity' => $line->quantity / 1000,
                 'unitPrice' => Money::out($line->unit_price),
