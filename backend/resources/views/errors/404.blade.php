@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
 <title>Page not found · OrderDesk</title>
+<script>(function(){var t=null;try{t=localStorage.getItem('orderdesk-theme')}catch(e){}var d=t==='dark'||(t==='system'&&!!window.matchMedia&&window.matchMedia('(prefers-color-scheme: dark)').matches);document.documentElement.setAttribute('data-theme',d?'dark':'light')})()</script>
 <style>
   :root { --bg: #f4f6f5; --text: #1c2b27; --muted: #5e6d67; --brand: #0f4c45; --on-brand: #fff; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #0e1513; --text: #eef3f1; --muted: #9aa9a3; --brand: #7ee0ca; --on-brand: #0e1513; } }
+  :root[data-theme="dark"] { color-scheme: dark; --bg: #0e1513; --text: #eef3f1; --muted: #9aa9a3; --brand: #7ee0ca; --on-brand: #0e1513; }
   * { box-sizing: border-box; }
   body { margin: 0; min-height: 100dvh; display: grid; place-items: center; padding: 24px; background: var(--bg); color: var(--text); font: 16px/1.5 Inter, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   main { max-width: 360px; text-align: center; }
