@@ -86,5 +86,17 @@
  "Business address": "Alamat usaha",
  "(and :count more error)": "(dan :count kesalahan lain)",
  "(and :count more errors)": "(dan :count kesalahan lain)",
- "Enter the payment date as YYYY-MM-DD.": "Masukkan tanggal bayar dengan format TTTT-BB-HH."
+ "Enter the payment date as YYYY-MM-DD.": "Masukkan tanggal bayar dengan format TTTT-BB-HH.",
+ "Enter why this payment is being voided.": "Isi alasan pembayaran ini dibatalkan.",
+ "Enter why this invoice is being voided.": "Isi alasan faktur ini dibatalkan.",
+ "Only issued invoices can be voided.": "Hanya faktur yang sudah terbit yang bisa dibatalkan.",
+ "Order version is required. Reload the order and try again.": "Versi pesanan wajib dikirim. Muat ulang pesanan lalu coba lagi.",
+ "Payment not found.": "Pembayaran tidak ditemukan.",
+ "The receipt failed to upload.": "Bukti pembayaran gagal diunggah.",
+ "This invoice has payments. Void the payments first, then void the invoice.": "Faktur ini sudah ada pembayaran. Batalkan pembayarannya dulu, lalu batalkan fakturnya.",
+ "This payment has already been voided.": "Pembayaran ini sudah dibatalkan.",
+ "active must be true, false or all.": "active harus true, false, atau all.",
+ "scope must be orders or invoices.": "scope harus orders atau invoices.",
+ "sort must be newest or oldest.": "sort harus newest atau oldest.",
+ "Reason": "Alasan"
 }

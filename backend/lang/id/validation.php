@@ -48,5 +48,6 @@ return [
         'name' => 'Nama',
         'currency' => 'Mata uang',
         'language' => 'Bahasa',
+        'reason' => 'Alasan',
     ],
 ];

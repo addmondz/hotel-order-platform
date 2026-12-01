@@ -9,6 +9,7 @@ use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class OrderDeskController extends Controller
 {
@@ -742,7 +743,14 @@ class OrderDeskController extends Controller
     {
         $orderId = $this->positiveId($id, status: 422);
         $input = $this->input($request);
-        $reason = $this->field($input['reason'] ?? null, 'Reason', 255, true);
+        // Same answer as a payment void: a missing or blank reason is a 422 on the reason field.
+        $reason = is_string($input['reason'] ?? null) ? trim($input['reason']) : '';
+        if ($reason === '') {
+            throw ValidationException::withMessages(['reason' => __('Enter why this invoice is being voided.')]);
+        }
+        if (mb_strlen($reason) > 255) {
+            throw ValidationException::withMessages(['reason' => __(':label must be at most :max characters.', ['label' => __('Reason'), 'max' => 255])]);
+        }
         $userId = (int) $request->user()->id;
 
         return response()->json(DB::transaction(function () use ($input, $orderId, $reason, $userId) {
