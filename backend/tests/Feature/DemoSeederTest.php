@@ -8,115 +8,149 @@ use Database\Seeders\OwnerSeeder;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
 class DemoSeederTest extends TestCase
 {
     use RefreshDatabase;
 
+    protected ?string $currency = 'IDR';
+
     protected function setUp(): void
     {
         parent::setUp();
 
         config(['initial_admin.password' => 'demo-seeder-test-password']);
+        putenv('QA_PASSWORD');
     }
 
-    public function test_demo_data_has_usable_customers_products_and_complete_order_snapshots(): void
+    protected function tearDown(): void
+    {
+        putenv('QA_PASSWORD');
+        putenv('ORDERDESK_DEMO_SEED');
+        parent::tearDown();
+    }
+
+    public function test_demo_data_is_indonesian_in_whole_rupiah_with_orders_in_every_state(): void
     {
         $this->seed(DemoSeeder::class);
 
         $owner = User::where('username', OwnerSeeder::EMAIL)->sole();
         $this->assertFalse($owner->isHotel());
-        $this->assertDatabaseCount('users', 1);
-        $this->assertDatabaseCount('products', 5);
-        $this->assertDatabaseCount('product_units', 5);
-        $this->assertDatabaseCount('customers', 2);
-        $this->assertDatabaseCount('orders', 3);
-        $this->assertDatabaseCount('invoice_payments', 0);
+        $this->assertDatabaseCount('users', 1); // no QA logins without QA_PASSWORD
+        $this->assertDatabaseCount('products', count(DemoSeeder::PRODUCTS));
+        $this->assertDatabaseCount('customers', count(DemoSeeder::CUSTOMERS));
+        $this->assertDatabaseCount('orders', DemoSeeder::ORDER_COUNT);
+        $this->assertGreaterThanOrEqual(60, DemoSeeder::ORDER_COUNT);
+        $this->assertDatabaseHas('settings', ['key' => 'currency', 'value' => 'IDR']);
+        $this->assertDatabaseHas('settings', ['key' => 'language', 'value' => 'id']);
+
+        foreach (DB::table('customers')->get() as $customer) {
+            $this->assertStringStartsWith('+62 ', $customer->phone);
+        }
+        foreach (DB::table('product_units')->get() as $unit) {
+            $this->assertSame(0, $unit->price % 500, 'Prices are whole rupiah, rounded to Rp 500.');
+            $this->assertGreaterThanOrEqual(15000, $unit->price);
+        }
+        $towel = DB::table('product_units')->join('products', 'products.id', '=', 'product_units.product_id')
+            ->where('products.sku', 'HDK-MANDI-70')->where('unit', 'pcs')->value('price');
+        $this->assertTrue($towel >= 25000 && $towel <= 85000);
 
         $this->actingAs($owner);
-        $this->getJson('/api/customers')->assertOk()->assertJsonCount(2);
-        $this->getJson('/api/products')->assertOk()->assertJsonCount(5);
-        $orders = $this->getJson('/api/orders')->assertOk()->assertJsonCount(3)->json();
-        $this->assertEqualsCanonicalizing(['open', 'invoiced', 'cancelled'], array_column($orders, 'status'));
+        $summary = $this->getJson('/api/orders/summary')->assertOk()->json();
+        foreach (['open', 'invoiced', 'partial', 'paid', 'cancelled'] as $state) {
+            $this->assertGreaterThan(0, $summary['orders']['counts'][$state], "No {$state} demo orders.");
+        }
+        $this->assertSame(DemoSeeder::ORDER_COUNT, $summary['orders']['counts']['all']);
+        $this->assertGreaterThan(0, $summary['orders']['month']);
+        $page = $this->getJson('/api/orders?limit=20')->assertOk()->json();
+        $this->assertSame(DemoSeeder::ORDER_COUNT, $page['total']);
+        $this->assertCount(20, $page['items']);
 
-        foreach ($orders as $order) {
-            $saved = $this->getJson('/api/orders/'.$order['id'])->assertOk()->json();
-            $customer = DB::table('customers')->find($saved['customerId']);
-            $this->assertSame($customer->name, $saved['customerName']);
-            $this->assertSame($customer->phone, $saved['customerPhone']);
-            $this->assertNotEmpty($saved['items']);
+        foreach (DB::table('orders')->get() as $order) {
             $total = 0;
-            foreach (DB::table('order_items')->where('order_id', $order['id'])->get() as $item) {
-                $product = DB::table('products')->find($item->product_id);
-                $unit = DB::table('product_units')->where('product_id', $product->id)->where('unit', $item->unit)->sole();
-                $this->assertSame($product->name, $item->product_name);
-                $this->assertSame((int) $unit->price, (int) $item->unit_price);
-                $this->assertGreaterThan(0, $item->quantity);
+            foreach (DB::table('order_items')->where('order_id', $order->id)->get() as $item) {
+                $this->assertSame(DB::table('products')->find($item->product_id)->name, $item->product_name);
                 $this->assertSame(intdiv($item->quantity * $item->unit_price + 500, 1000), (int) $item->line_total);
                 $total += $item->line_total;
             }
-            $this->assertEquals($total / 100, $saved['total']);
-            $this->assertSame(OwnerSeeder::EMAIL, $saved['createdBy']);
-            $this->assertDatabaseHas('order_events', ['order_id' => $order['id'], 'action' => 'created']);
-
-            if ($saved['status'] === 'invoiced') {
-                $this->assertMatchesRegularExpression('/^INV-\d{6,}$/', $saved['invoiceNumber']);
-                $this->assertNotNull($saved['issuedAt']);
-                $this->assertSame(OwnerSeeder::EMAIL, $saved['issuedBy']);
-                $this->getJson('/api/orders/'.$order['id'].'/payments')->assertOk();
-                $this->putJson('/api/orders/'.$order['id'], [
-                    'customerId' => $saved['customerId'], 'items' => $saved['items'],
-                ])->assertConflict();
+            $this->assertSame($total, (int) $order->total);
+            $paid = (int) DB::table('invoice_payments')->where('order_id', $order->id)->sum('amount');
+            $this->assertLessThanOrEqual((int) $order->total, $paid);
+            if ($order->status === 'invoiced') {
+                $this->assertSame(sprintf('INV-%06d', $order->id), $order->invoice_number);
+                $this->assertNotNull($order->issued_at);
             } else {
-                $this->assertNull($saved['invoiceNumber']);
-                $this->assertNull($saved['issuedAt']);
-                $this->assertNull($saved['issuedBy']);
+                $this->assertNull($order->invoice_number);
+                $this->assertSame(0, $paid);
             }
         }
 
-        $this->assertEqualsCanonicalizing([18000, 15500, 4200], DB::table('orders')->pluck('total')->all());
-        $cancelled = collect($orders)->firstWhere('status', 'cancelled');
-        $this->postJson('/api/orders/'.$cancelled['id'].'/invoice', ['revision' => $cancelled['revision']])->assertConflict();
+        // Invoiced demo orders are editable by staff; the API keeps whole rupiah.
+        $invoiced = DB::table('orders')->where('status', 'invoiced')->first();
+        $saved = $this->getJson('/api/orders/'.$invoiced->id)->assertOk()->json();
+        $this->assertIsInt($saved['total']);
+        $this->putJson('/api/orders/'.$invoiced->id, ['customerId' => $saved['customerId'], 'items' => $saved['items']])->assertOk();
+        $cancelled = DB::table('orders')->where('status', 'cancelled')->first();
+        $this->postJson('/api/orders/'.$cancelled->id.'/invoice', ['revision' => $cancelled->revision])->assertConflict();
+    }
 
-        $open = collect($orders)->firstWhere('status', 'open');
-        $this->postJson('/api/orders/'.$open['id'].'/invoice', ['revision' => $open['revision']])->assertOk()->assertJsonPath('status', 'invoiced');
+    public function test_qa_logins_are_created_from_qa_password_and_open_the_right_portals(): void
+    {
+        putenv('QA_PASSWORD=qa-test-password-123');
+        $this->seed(DemoSeeder::class);
+
+        $staff = User::where('username', 'qa.staff')->sole();
+        $this->assertFalse($staff->isHotel());
+        $this->assertTrue(Hash::check('qa-test-password-123', $staff->password));
+        foreach (['qa.hotel.a' => 'QA Test Hotel A', 'qa.hotel.b' => 'QA Test Hotel B'] as $username => $hotel) {
+            $user = User::where('username', $username)->sole();
+            $this->assertSame($hotel, DB::table('customers')->find($user->customer_id)->name);
+        }
+        $this->postJson('/api/portal/login', ['username' => 'qa.hotel.a', 'password' => 'qa-test-password-123'])->assertOk();
+        $this->getJson('/api/portal/orders?limit=5')->assertOk()->assertJsonPath('limit', 5);
+        $this->assertTrue(DB::table('orders')->where('source', 'portal')->exists());
+    }
+
+    public function test_default_seeder_adds_demo_data_only_when_asked(): void
+    {
+        $this->seed();
+        $this->assertDatabaseCount('orders', 0);
+
+        putenv('ORDERDESK_DEMO_SEED=true');
+        $this->seed();
+        $this->assertDatabaseCount('orders', DemoSeeder::ORDER_COUNT);
     }
 
     public function test_rerunning_preserves_existing_records_and_edited_demo_records_without_duplicates(): void
     {
         $this->seed();
         $this->actingAs(User::where('username', OwnerSeeder::EMAIL)->sole());
-        $this->postJson('/api/customers', ['name' => 'Existing customer', 'notes' => 'Keep this.'])->assertCreated();
+        $this->postJson('/api/customers', ['name' => 'Pelanggan lama', 'notes' => 'Simpan ini.'])->assertCreated();
         $this->postJson('/api/products', [
-            'name' => 'Existing product', 'sku' => 'EXISTING-01',
-            'units' => [['unit' => 'piece', 'price' => 7.25]],
+            'name' => 'Produk lama', 'sku' => 'EXISTING-01',
+            'units' => [['unit' => 'pcs', 'price' => 7250]],
         ])->assertCreated();
 
         $this->seed(DemoSeeder::class);
 
-        $customer = DB::table('customers')->where('name', 'Demo Hotel')->sole();
-        $this->putJson('/api/customers/'.$customer->id, ['name' => 'Renamed sample customer', 'notes' => 'Edited.'])->assertOk();
-        $product = DB::table('products')->where('sku', 'DEMO-TOWEL')->sole();
+        $customer = DB::table('customers')->where('name', 'Hotel Kenanga Jakarta')->sole();
+        $this->putJson('/api/customers/'.$customer->id, ['name' => 'Nama baru', 'notes' => 'Diubah.'])->assertOk();
+        $product = DB::table('products')->where('sku', 'HDK-MANDI-70')->sole();
         $this->putJson('/api/products/'.$product->id, [
-            'name' => 'Renamed sample product', 'sku' => 'EDITED-SAMPLE',
-            'units' => [['unit' => 'piece', 'price' => 14.25, 'stock' => 25]],
+            'name' => 'Handuk diubah', 'sku' => 'EDITED-SAMPLE',
+            'units' => [['unit' => 'pcs', 'price' => 70000, 'stock' => 25], ['unit' => 'lusin', 'price' => 760000]],
         ])->assertOk();
-        $order = DB::table('orders')->where('status', 'open')->sole();
-        $this->putJson('/api/orders/'.$order->id, [
-            'customerId' => $customer->id, 'notes' => 'Edited order notes.',
-            'items' => [['productId' => $product->id, 'unit' => 'piece', 'quantity' => 3]],
-        ])->assertOk();
-        $this->postJson('/api/orders/'.$order->id.'/invoice', ['revision' => 2])->assertOk();
 
         $before = $this->snapshot();
         $this->seed(DemoSeeder::class);
         $this->seed(DemoSeeder::class);
 
         $this->assertSame($before, $this->snapshot());
-        $this->assertDatabaseCount('products', 6);
-        $this->assertDatabaseCount('customers', 3);
-        $this->assertDatabaseCount('orders', 3);
+        $this->assertDatabaseCount('products', count(DemoSeeder::PRODUCTS) + 1);
+        $this->assertDatabaseCount('customers', count(DemoSeeder::CUSTOMERS) + 1);
+        $this->assertDatabaseCount('orders', DemoSeeder::ORDER_COUNT);
     }
 
     public function test_a_sku_conflict_rolls_back_the_entire_sample_set_without_changing_existing_data(): void
@@ -124,8 +158,8 @@ class DemoSeederTest extends TestCase
         $this->seed();
         $this->actingAs(User::where('username', OwnerSeeder::EMAIL)->sole());
         $this->postJson('/api/products', [
-            'name' => 'Existing SKU owner', 'sku' => 'DEMO-SHAMPOO',
-            'units' => [['unit' => 'bottle', 'price' => 99]],
+            'name' => 'Pemilik SKU', 'sku' => 'SMP-30ML',
+            'units' => [['unit' => 'botol', 'price' => 9900]],
         ])->assertCreated();
         $before = $this->snapshot();
 
@@ -137,14 +171,29 @@ class DemoSeederTest extends TestCase
         }
     }
 
+    public function test_demo_data_refuses_to_mix_with_existing_ringgit_data(): void
+    {
+        $this->seed();
+        DB::table('settings')->updateOrInsert(['key' => 'currency'], ['value' => 'MYR']);
+        $this->actingAs(User::where('username', OwnerSeeder::EMAIL)->sole());
+        $this->postJson('/api/products', ['name' => 'Rice', 'units' => [['unit' => 'kg', 'price' => 9.99]]])->assertCreated();
+
+        $this->expectException(\RuntimeException::class);
+        $this->seed(DemoSeeder::class);
+    }
+
     private function snapshot(): array
     {
-        $tables = ['users', 'products', 'product_units', 'customers', 'orders', 'order_items', 'order_events'];
+        $tables = ['users', 'products', 'product_units', 'customers', 'orders', 'order_items', 'order_events', 'invoice_payments', 'customer_prices', 'settings'];
         $result = [];
         foreach ($tables as $table) {
             $query = DB::table($table);
             if ($table === 'order_items') {
                 $query->orderBy('order_id')->orderBy('position');
+            } elseif ($table === 'customer_prices') {
+                $query->orderBy('customer_id')->orderBy('product_unit_id');
+            } elseif ($table === 'settings') {
+                $query->orderBy('key');
             } else {
                 $query->orderBy('id');
             }

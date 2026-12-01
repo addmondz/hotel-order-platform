@@ -58,7 +58,7 @@ class OrderDeskTest extends TestCase
         $this->assertDatabaseHas('orders', ['id' => $order, 'issued_by' => $otherStaff->id, 'invoice_number' => $issued['invoiceNumber'], 'status' => 'invoiced']);
 
         $this->postJson("/api/orders/{$order}/invoice", ['revision' => $edited['revision']])->assertOk()->assertExactJson($issued);
-        $this->putJson("/api/orders/{$order}", ['customerId' => $hotel, 'items' => $items])->assertConflict();
+        // Invoiced orders stay editable by staff (see OrderEditAfterInvoiceTest).
         $this->postJson("/api/orders/{$order}/cancel", ['revision' => $issued['revision']])->assertConflict();
 
         $this->deleteJson('/api/prices', $priceKey)->assertSuccessful();
