@@ -1,0 +1,70 @@
+<script setup>
+import { ref } from 'vue'
+import { api } from '../api'
+import { dateTime, money, quantity } from '../format'
+import { t } from '../i18n'
+
+// Change history for one order: who did what and when, and for edits the
+// fields that changed with their before and after values. Loaded on open.
+const props = defineProps({ orderId: { type: Number, required: true } })
+const emit = defineEmits(['sign-in-needed'])
+const rows = ref(null)
+const loading = ref(false)
+const error = ref('')
+const actions = { created: 'Created', edited: 'Edited', invoiced: 'Invoice issued', cancelled: 'Cancelled' }
+
+async function load() {
+  if (loading.value || rows.value) return
+  loading.value = true
+  error.value = ''
+  try {
+    rows.value = await api('/orders/' + props.orderId + '/history')
+  } catch (e) {
+    if (e.status === 401) emit('sign-in-needed')
+    error.value = e.message
+  } finally {
+    loading.value = false
+  }
+}
+const toggled = e => { if (e.target.open) load() }
+
+const lineText = l => `${quantity(l.quantity)} ${l.unit} × ${money(l.unitPrice)}`
+// Turn one edit's changes into readable lines: "Total: Rp 504.000 → Rp 360.000".
+function describe(changes) {
+  if (!changes) return []
+  const out = []
+  if (changes.customer) out.push({ label: t('Customer'), before: changes.customer.before, after: changes.customer.after })
+  if (changes.notes) out.push({ label: t('Notes'), before: changes.notes.before || '—', after: changes.notes.after || '—' })
+  if (changes.items) {
+    const key = l => l.product + '\u0000' + l.unit
+    const before = new Map(changes.items.before.map(l => [key(l), l]))
+    const after = new Map(changes.items.after.map(l => [key(l), l]))
+    for (const [k, l] of after) {
+      const old = before.get(k)
+      if (!old) out.push({ label: t('Added {item}', { item: l.product }), before: '—', after: lineText(l) })
+      else if (old.quantity !== l.quantity || old.unitPrice !== l.unitPrice) out.push({ label: l.product, before: lineText(old), after: lineText(l) })
+    }
+    for (const [k, l] of before) if (!after.has(k)) out.push({ label: t('Removed {item}', { item: l.product }), before: lineText(l), after: '—' })
+  }
+  if (changes.total) out.push({ label: t('Total'), before: money(changes.total.before), after: money(changes.total.after) })
+  return out
+}
+</script>
+
+<template>
+  <details class="panel order-history no-print" @toggle="toggled">
+    <summary><h2>{{ t('Change history') }}</h2></summary>
+    <p v-if="loading" class="hint" role="status">{{ t('Loading history…') }}</p>
+    <div v-else-if="error" class="alert error" role="alert">{{ error }}</div>
+    <ol v-else-if="rows" class="history-list">
+      <li v-for="(row, i) in rows" :key="i">
+        <p class="history-head"><strong>{{ t(actions[row.action] || row.action) }}</strong> · {{ row.username }} · <time :datetime="row.happenedAt">{{ dateTime(row.happenedAt) }}</time>
+          <span v-if="row.changes?.invoiceNumber" class="muted"> · {{ t('after invoice {number}', { number: row.changes.invoiceNumber }) }}</span></p>
+        <dl v-if="describe(row.changes).length" class="history-changes">
+          <div v-for="(c, j) in describe(row.changes)" :key="j"><dt>{{ c.label }}</dt><dd><span class="before">{{ c.before }}</span> <span aria-hidden="true">→</span><span class="sr-only">{{ t('to') }}</span> <span class="after">{{ c.after }}</span></dd></div>
+        </dl>
+        <p v-else-if="row.action === 'edited'" class="hint">{{ t('Saved without changes.') }}</p>
+      </li>
+    </ol>
+  </details>
+</template>

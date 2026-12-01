@@ -13,7 +13,7 @@ import { useScrolled } from './ui/useScrolled'
 import { usePaged, isDesktop } from './ui/usePaged'
 import { api, collection, resource } from './api'
 import { date, money, orderCode, orderState, plural, quantity, stateLabel } from './format'
-import { moneyFactor } from './settings'
+import { lineMinorOf, MONEY_SCALE } from './settings'
 import { t } from './i18n'
 
 const props = defineProps({ session: Object, busy: Boolean, sessionError: String })
@@ -72,11 +72,10 @@ const tabs = computed(() => [
   { key: 'account', label: t('Account'), avatar: initial.value },
 ])
 const title = computed(() => details.value ? (details.value.invoiceNumber || t('Order {code}', { code: orderCode(details.value.id) })) : pages.value[tab.value].name)
-// Amounts are kept in the smallest unit of the business currency (whole rupiah, or sen for ringgit).
-const minor = v => Math.round(Number(v) * moneyFactor())
-const lineMinor = row => Math.round(minor(row.price) * Math.round(Number(row.quantity) * 1000) / 1000)
-const lineTotal = row => lineMinor(row) / moneyFactor()
-const estimate = computed(() => cart.value.reduce((total, line) => total + lineMinor(line), 0) / moneyFactor())
+// Amounts are worked out in hundredths, rounded like the server.
+const lineMinor = row => lineMinorOf(row.price, row.quantity)
+const lineTotal = row => lineMinor(row) / MONEY_SCALE
+const estimate = computed(() => cart.value.reduce((total, line) => total + lineMinor(line), 0) / MONEY_SCALE)
 const controlsBusy = computed(() => props.busy || pending.value)
 const shareSheet = ref(null)
 const detailState = computed(() => orderState(details.value))
@@ -344,7 +343,7 @@ function printOrder() { window.print() }
             <span><span class="sr-only">, </span>{{ date(order.createdAt) }}</span>
             <span class="num"><span class="sr-only">, </span>{{ plural(order.items?.length || 0, 'item') }}</span>
             <span><span class="sr-only">, </span><span class="badge" :class="'b-' + orderState(order)">{{ stateLabel(orderState(order)) }}</span></span>
-            <span class="num"><span class="sr-only">, </span><template v-if="orderState(order) === 'partial' || orderState(order) === 'invoiced'"><span class="due-text">{{ money(order.balance ?? order.total) }}</span><span class="sr-only"> {{ t('due') }}</span></template><span v-else-if="orderState(order) === 'paid'" class="muted">{{ t('Paid') }}</span><span v-else class="muted" aria-hidden="true">—</span></span>
+            <span class="num"><span class="sr-only">, </span><template v-if="orderState(order) === 'partial' || orderState(order) === 'invoiced'"><span class="due-text">{{ money(order.balance ?? order.total) }}</span><span class="sr-only"> {{ t('due') }}</span></template><span v-else-if="orderState(order) === 'paid' && Number(order.overpaid) > 0" class="credit-text">{{ t('Overpaid {amount}', { amount: money(order.overpaid) }) }}</span><span v-else-if="orderState(order) === 'paid'" class="muted">{{ t('Paid') }}</span><span v-else class="muted" aria-hidden="true">—</span></span>
             <span class="num"><span class="sr-only">, </span><span class="sr-only">{{ t('total') }} </span><b>{{ money(order.total) }}</b></span>
           </button>
         </div>
@@ -365,6 +364,7 @@ function printOrder() { window.print() }
           <header class="document-head"><div>
             <div class="eyebrow">{{ details.invoiceNumber ? t('INVOICE') : t('ORDER SUMMARY') }}</div><h2>{{ details.invoiceNumber || orderCode(details.id) }}</h2>
             <p>{{ details.issuedAt ? t('Issued {date}', { date: date(details.issuedAt) }) : t('Received {date}', { date: date(details.createdAt) }) }}</p>
+            <p v-if="details.revisedAt" class="revised-note">{{ t('Revised {date}', { date: date(details.revisedAt) }) }}</p>
           </div><span class="badge" :class="'b-' + detailState">{{ stateLabel(detailState) }}</span></header>
           <div class="document-parties">
             <div v-if="details.status === 'invoiced'"><span>{{ t('From') }}</span><strong>{{ sellerName }}</strong><span v-if="sellerAddress" class="seller-address">{{ sellerAddress }}</span></div>
@@ -379,7 +379,9 @@ function printOrder() { window.print() }
             <div v-for="(l, i) in details.items" :key="i" class="line"><div><div class="n">{{ l.productName }}</div><div class="q">{{ quantity(l.quantity) }} × {{ money(l.unitPrice) }} / {{ l.unit }}</div></div><div class="a">{{ money(l.lineTotal) }}</div></div>
           </div>
           <div class="order-total"><span>{{ t('Total') }}</span><strong>{{ money(details.total) }}</strong></div>
-          <div v-if="details.status === 'invoiced' && details.balance != null" class="order-total paid-line"><span>{{ details.balance > 0 ? t('Balance due') : t('Paid in full') }}</span><strong :class="{ 'due-text': details.balance > 0 }">{{ money(details.balance) }}</strong></div>
+          <div v-if="details.status === 'invoiced' && Number(details.overpaid) > 0" class="order-total paid-line"><span>{{ t('Received') }}</span><strong>{{ money(details.paidTotal) }}</strong></div>
+          <div v-if="details.status === 'invoiced' && Number(details.overpaid) > 0" class="order-total paid-line credit-line"><span>{{ t('Overpaid') }} · {{ t('credit') }}</span><strong class="credit-text">{{ money(details.overpaid) }}</strong></div>
+          <div v-else-if="details.status === 'invoiced' && details.balance != null" class="order-total paid-line"><span>{{ details.balance > 0 ? t('Balance due') : t('Paid in full') }}</span><strong :class="{ 'due-text': details.balance > 0 }">{{ money(details.balance) }}</strong></div>
           <p v-if="details.notes && details.status !== 'invoiced'" class="document-notes"><strong>{{ t('Your notes') }}</strong><br>{{ details.notes }}</p>
         </section>
         <div class="share-block no-print"><button class="secondary block" type="button" @click="shareSheet?.open()"><Icon name="share" /> {{ t('Share order') }}</button></div>

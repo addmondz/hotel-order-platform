@@ -16,12 +16,13 @@ import MoneyInput from './ui/MoneyInput.vue'
 import Pager from './ui/Pager.vue'
 import ListFooter from './ui/ListFooter.vue'
 import Toast from './ui/Toast.vue'
+import OrderHistory from './ui/OrderHistory.vue'
 import { isDesktop, usePaged } from './ui/usePaged'
 import { useScrolled } from './ui/useScrolled'
 import { api, collection, resource } from './api'
 import { date, money, moneyShort, orderCode, orderState, plural, quantity, stateLabel } from './format'
 import { intlLocale, locale, setLocale, t, useDefaultLocale } from './i18n'
-import { applySettings, businessLanguage, currency, moneyFactor } from './settings'
+import { applySettings, businessLanguage, currency, lineMinorOf, MONEY_SCALE } from './settings'
 
 const currentPath = () => window.location.pathname.replace(/\/+$/, '') || '/'
 const staffPaths = { orders: '/admin/orders', customers: '/admin/hotels', products: '/admin/products', invoices: '/admin/invoices', prices: '/admin/prices', more: '/admin/more' }
@@ -89,10 +90,38 @@ let listScroll = 0
 const stale = new Set()
 
 const query = params => '?' + new URLSearchParams(Object.entries(params).filter(([, v]) => v !== '' && v != null)).toString()
-const orderList = usePaged(({ limit, offset }) => api('/orders' + query({ limit, offset, status: filter.value, from: dateFrom.value, to: dateTo.value, q: search.value.trim() })))
-const invoiceList = usePaged(({ limit, offset }) => api('/orders' + query({ limit, offset, scope: 'invoices', status: invoiceFilter.value, q: search.value.trim() })))
-const customerList = usePaged(({ limit, offset }) => api('/customers' + query({ limit, offset, q: search.value.trim() })))
-const productList = usePaged(({ limit, offset }) => api('/products' + query({ limit, offset, q: search.value.trim(), active: productFilter.value === 'all' ? '' : String(productFilter.value === 'active') })))
+// Filters kept in the URL (?status=&q=&from=&to=). Values read from the URL are
+// applied quietly so the filter watchers don't start a second load.
+let quietFilters = false
+const ORDER_STATES = ['all', 'open', 'invoiced', 'partial', 'paid', 'cancelled']
+const INVOICE_STATES = ['all', 'due', 'partial', 'paid']
+const PRODUCT_STATES = ['all', 'active', 'inactive']
+const isDay = v => /^\d{4}-\d{2}-\d{2}$/.test(v) && !Number.isNaN(Date.parse(v + 'T00:00:00Z'))
+function urlFilters(getState, setState) {
+  return {
+    get: () => ({ ...getState(), q: search.value }),
+    set: values => {
+      quietFilters = true
+      if ('q' in values) searchSilently(String(values.q).slice(0, 100))
+      setState(values)
+      nextTick(() => { quietFilters = false })
+    },
+  }
+}
+const orderList = usePaged(({ limit, offset }) => api('/orders' + query({ limit, offset, status: filter.value, from: dateFrom.value, to: dateTo.value, q: search.value.trim() })), {
+  filters: urlFilters(() => ({ status: filter.value, from: dateFrom.value, to: dateTo.value }), v => {
+    if (ORDER_STATES.includes(v.status)) filter.value = v.status
+    if ('from' in v) dateFrom.value = isDay(v.from) ? v.from : ''
+    if ('to' in v) dateTo.value = isDay(v.to) ? v.to : ''
+  }),
+})
+const invoiceList = usePaged(({ limit, offset }) => api('/orders' + query({ limit, offset, scope: 'invoices', status: invoiceFilter.value, q: search.value.trim() })), {
+  filters: urlFilters(() => ({ status: invoiceFilter.value }), v => { if (INVOICE_STATES.includes(v.status)) invoiceFilter.value = v.status }),
+})
+const customerList = usePaged(({ limit, offset }) => api('/customers' + query({ limit, offset, q: search.value.trim() })), { filters: urlFilters(() => ({}), () => {}) })
+const productList = usePaged(({ limit, offset }) => api('/products' + query({ limit, offset, q: search.value.trim(), active: productFilter.value === 'all' ? '' : String(productFilter.value === 'active') })), {
+  filters: urlFilters(() => ({ status: productFilter.value }), v => { if (PRODUCT_STATES.includes(v.status)) productFilter.value = v.status }),
+})
 const priceList = usePaged(({ limit, offset }) => api('/prices' + query({ limit, offset, customerId: pricingCustomer.value })))
 const lists = { orders: orderList, invoices: invoiceList, customers: customerList, products: productList, prices: priceList }
 const currentList = computed(() => lists[page.value] ?? null)
@@ -120,11 +149,11 @@ const productChips = computed(() => {
 const hasOrderFilters = computed(() => filter.value !== 'all' || !!dateFrom.value || !!dateTo.value || !!search.value.trim())
 const productFor = id => products.value.find(p => String(p.id) === String(id))
 const unitFor = (id, unit) => productFor(id)?.units?.find(u => u.unit === unit)
-// Line total in stored units (whole rupiah or sen), rounded like the server.
+// Line total in stored hundredths, rounded like the server.
 const lineMinor = ({ quantity: q, unitPrice, suggestedPrice }) =>
-  Math.round(Math.round(Number(unitPrice === '' || unitPrice == null ? suggestedPrice : unitPrice) * moneyFactor()) * Math.round(Number(q) * 1000) / 1000)
-const lineAmount = item => lineMinor(item) / moneyFactor()
-const estimatedTotal = computed(() => (orderDraft.value?.items ?? []).reduce((sum, item) => sum + lineMinor(item), 0) / moneyFactor())
+  lineMinorOf(unitPrice === '' || unitPrice == null ? suggestedPrice : unitPrice, q)
+const lineAmount = item => lineMinor(item) / MONEY_SCALE
+const estimatedTotal = computed(() => (orderDraft.value?.items ?? []).reduce((sum, item) => sum + lineMinor(item), 0) / MONEY_SCALE)
 const savedOrder = computed(() => mode.value === 'view-order' ? orderView.value : null)
 const savedState = computed(() => orderState(savedOrder.value))
 const canEditOrder = computed(() => savedOrder.value && (savedOrder.value.status === 'open' || savedOrder.value.status === 'invoiced'))
@@ -325,13 +354,13 @@ function searchSilently(value) {
   nextTick(() => { quietSearch = false })
 }
 watch(search, () => {
-  if (quietSearch) return
+  if (quietSearch || quietFilters) return
   clearTimeout(searchTimer)
   searchTimer = setTimeout(() => { if (!mode.value) currentList.value?.reload() }, 300)
 })
-watch([filter, dateFrom, dateTo], () => { if (page.value === 'orders' && !mode.value) orderList.reload() })
-watch(invoiceFilter, () => { if (page.value === 'invoices' && !mode.value) invoiceList.reload() })
-watch(productFilter, () => { if (page.value === 'products' && !mode.value) productList.reload() })
+watch([filter, dateFrom, dateTo], () => { if (!quietFilters && page.value === 'orders' && !mode.value) orderList.reload() })
+watch(invoiceFilter, () => { if (!quietFilters && page.value === 'invoices' && !mode.value) invoiceList.reload() })
+watch(productFilter, () => { if (!quietFilters && page.value === 'products' && !mode.value) productList.reload() })
 watch(isDesktop, () => { if (!mode.value && session.value && !isHotelSession.value) currentList.value?.reload({ keepPage: true }) })
 
 async function loadPrices(id) {
@@ -397,6 +426,7 @@ function editOrder() {
       revision: o.revision,
       source: o.source,
       status: o.status,
+      paidTotal: Number(o.paidTotal || 0),
       customerId: o.customerId,
       notes: o.notes || '',
       items: o.items.map(line => ({ ...line, key: ++localItemId, suggestedPrice: line.unitPrice, priceSource: t('Saved price') })),
@@ -480,7 +510,7 @@ function printInvoice() {
 async function paymentsChanged() {
   try {
     const fresh = resource(await api('/orders/' + orderView.value.id), 'order')
-    if (orderView.value?.id === fresh.id) Object.assign(orderView.value, { paidTotal: fresh.paidTotal, balance: fresh.balance, paymentStatus: fresh.paymentStatus })
+    if (orderView.value?.id === fresh.id) Object.assign(orderView.value, { paidTotal: fresh.paidTotal, balance: fresh.balance, overpaid: fresh.overpaid, paymentStatus: fresh.paymentStatus })
     orderList.patch(fresh)
     invoiceList.patch(fresh)
     await refreshSummary()
@@ -705,7 +735,7 @@ async function currencyChanged() {
                 <span><span class="sr-only">, </span><span class="ell">{{ o.customerName }}</span><small v-if="o.source === 'portal'" class="sub">{{ t('Hotel portal') }}</small></span>
                 <span><span class="sr-only">, </span>{{ date(o.createdAt) }}</span>
                 <span><span class="sr-only">, </span><span class="badge" :class="'b-' + orderState(o)">{{ stateLabel(orderState(o)) }}</span></span>
-                <span class="num"><span class="sr-only">, </span><template v-if="o.status === 'invoiced' && Number(o.balance) > 0"><span class="due-text">{{ money(o.balance) }}</span><span class="sr-only"> {{ t('due') }}</span></template><template v-else-if="orderState(o) === 'paid'"><span class="muted">{{ t('Paid') }}</span></template><span v-else class="muted" aria-hidden="true">—</span></span>
+                <span class="num"><span class="sr-only">, </span><template v-if="o.status === 'invoiced' && Number(o.balance) > 0"><span class="due-text">{{ money(o.balance) }}</span><span class="sr-only"> {{ t('due') }}</span></template><template v-else-if="orderState(o) === 'paid'"><span v-if="Number(o.overpaid) > 0" class="credit-text">{{ t('Overpaid {amount}', { amount: money(o.overpaid) }) }}</span><span v-else class="muted">{{ t('Paid') }}</span></template><span v-else class="muted" aria-hidden="true">—</span></span>
                 <span class="num"><span class="sr-only">, </span><span class="sr-only">{{ t('total') }} </span><b>{{ money(o.total) }}</b></span>
               </button>
             </template>
@@ -748,7 +778,7 @@ async function currencyChanged() {
                 <span><span class="sr-only">, </span><span class="ell">{{ o.customerName }}</span></span>
                 <span><span class="sr-only">, </span><span class="sr-only">{{ t('issued') }} </span>{{ date(o.issuedAt) }}</span>
                 <span><span class="sr-only">, </span><span class="badge" :class="'b-' + orderState(o)">{{ orderState(o) === 'invoiced' ? t('Unpaid') : stateLabel(orderState(o)) }}</span></span>
-                <span class="num"><span class="sr-only">, </span><template v-if="orderState(o) !== 'paid'"><span class="due-text">{{ money(o.balance ?? o.total) }}</span><span class="sr-only"> {{ t('due') }}</span></template><span v-else class="muted">{{ t('Paid') }}</span></span>
+                <span class="num"><span class="sr-only">, </span><template v-if="orderState(o) !== 'paid'"><span class="due-text">{{ money(o.balance ?? o.total) }}</span><span class="sr-only"> {{ t('due') }}</span></template><span v-else-if="Number(o.overpaid) > 0" class="credit-text">{{ t('Overpaid {amount}', { amount: money(o.overpaid) }) }}</span><span v-else class="muted">{{ t('Paid') }}</span></span>
                 <span class="num"><span class="sr-only">, </span><span class="sr-only">{{ t('total') }} </span><b>{{ money(o.total) }}</b></span>
               </button>
             </template>
@@ -758,7 +788,7 @@ async function currencyChanged() {
             <button v-for="o in invoiceList.items.value" :key="o.id" class="row-item" type="button" :disabled="busy" @click="openOrder(o.id)">
               <span class="row"><span class="ono">{{ o.invoiceNumber || orderCode(o.id) }}</span><span class="badge" :class="'b-' + orderState(o)">{{ orderState(o) === 'invoiced' ? t('Unpaid') : stateLabel(orderState(o)) }}</span></span>
               <span class="row"><span class="cname">{{ o.customerName }}</span></span>
-              <span class="row"><span class="meta">{{ t('Issued {date}', { date: date(o.issuedAt) }) }} · {{ orderCode(o.id) }}</span><span class="right-col"><span v-if="orderState(o) !== 'paid'" class="due">{{ t('{amount} due', { amount: money(o.balance ?? o.total) }) }}</span><span class="amt">{{ money(o.total) }}</span></span></span>
+              <span class="row"><span class="meta">{{ t('Issued {date}', { date: date(o.issuedAt) }) }} · {{ orderCode(o.id) }}</span><span class="right-col"><span v-if="orderState(o) !== 'paid'" class="due">{{ t('{amount} due', { amount: money(o.balance ?? o.total) }) }}</span><span v-else-if="Number(o.overpaid) > 0" class="due credit-text">{{ t('Overpaid {amount}', { amount: money(o.overpaid) }) }}</span><span class="amt">{{ money(o.total) }}</span></span></span>
             </button>
           </div>
           <div v-else-if="invoiceList.loading.value" class="skeleton mobile-only" aria-hidden="true"><div v-for="n in 3" :key="n" class="sk-row"><span class="sk w60"></span><span class="sk w30"></span></div></div>
@@ -777,6 +807,7 @@ async function currencyChanged() {
               <div class="eyebrow">{{ savedOrder.status === 'invoiced' ? t('INVOICE') : t('ORDER SUMMARY') }}</div>
               <h2>{{ savedOrder.invoiceNumber || orderCode(savedOrder.id) }}</h2>
               <p>{{ savedOrder.issuedAt ? t('Issued {date}', { date: date(savedOrder.issuedAt) }) : t('Entered {date}', { date: date(savedOrder.createdAt) }) }}</p>
+              <p v-if="savedOrder.revisedAt" class="revised-note">{{ t('Revised {date}', { date: date(savedOrder.revisedAt) }) }}</p>
             </div>
             <span class="badge" :class="'b-' + savedState">{{ stateLabel(savedState) }}</span>
           </header>
@@ -796,6 +827,10 @@ async function currencyChanged() {
             <div v-for="(l, i) in savedOrder.items" :key="i" class="line"><div><div class="n">{{ l.productName }}</div><div class="q">{{ quantity(l.quantity) }} × {{ money(l.unitPrice) }} / {{ l.unit }}</div></div><div class="a">{{ money(l.lineTotal) }}</div></div>
           </div>
           <div class="order-total"><span>{{ t('Total') }}</span><strong>{{ money(savedOrder.total) }}</strong></div>
+          <template v-if="Number(savedOrder.overpaid) > 0">
+            <div class="order-total paid-line"><span>{{ t('Received') }}</span><strong>{{ money(savedOrder.paidTotal) }}</strong></div>
+            <div class="order-total paid-line credit-line"><span>{{ t('Overpaid') }} · {{ t('credit') }}</span><strong class="credit-text">{{ money(savedOrder.overpaid) }}</strong></div>
+          </template>
           <p v-if="savedOrder.notes && savedOrder.status !== 'invoiced'" class="document-notes"><strong>{{ t('Notes') }}</strong><br>{{ savedOrder.notes }}</p>
         </section>
         <p v-if="savedOrder.status === 'cancelled'" class="lock-note no-print" role="note"><Icon name="alert" :size="18" /><span>{{ t('Cancelled orders can’t be edited or invoiced.') }}</span></p>
@@ -812,6 +847,7 @@ async function currencyChanged() {
             <div v-if="savedOrder.updatedBy"><dt>{{ t('Last updated by') }}</dt><dd>{{ savedOrder.updatedBy }}</dd></div>
             <div v-if="savedOrder.issuedBy"><dt>{{ t('Invoice issued by') }}</dt><dd>{{ savedOrder.issuedBy }}</dd></div></dl>
         </section>
+        <OrderHistory :key="'h' + savedOrder.id + ':' + savedOrder.revision" :order-id="savedOrder.id" @sign-in-needed="sessionEnded" />
         <div v-if="savedOrder.status === 'open'" class="danger-zone no-print">
           <p>{{ t('Cancelling removes this order from invoicing. You can’t undo it.') }}</p>
           <button class="danger-outline block" type="button" :disabled="busy" @click="askMoveOrder('cancel')"><Icon name="trash" /> {{ t('Cancel order') }}</button>
@@ -986,13 +1022,15 @@ async function currencyChanged() {
       <form v-if="orderDraft" id="order-form" class="sheet-form" @submit.prevent="saveOrder">
         <div v-if="sheetError" class="alert error" role="alert">{{ sheetError }}</div>
         <p v-if="orderDraft.status === 'invoiced'" class="hint invoice-edit-note">{{ t('This order is invoiced. Saving updates the invoice total, balance and payment status.') }}</p>
+        <p v-if="orderDraft.status === 'invoiced' && orderDraft.paidTotal > 0 && orderDraft.items.length && estimatedTotal < orderDraft.paidTotal" class="alert warn" role="note">{{ t('The new total is below the {paid} already received. The difference will show as overpaid credit.', { paid: money(orderDraft.paidTotal) }) }}</p>
         <label>{{ t('Customer') }}
-          <select v-model="orderDraft.customerId" :disabled="busy || orderDraft.source === 'portal'" required @change="changeOrderCustomer">
+          <select v-model="orderDraft.customerId" :disabled="busy || orderDraft.source === 'portal' || orderDraft.paidTotal > 0" required @change="changeOrderCustomer">
             <option value="" disabled>{{ t('Select a customer') }}</option>
             <option v-for="c in customers" :key="c.id" :value="c.id">{{ c.name }}</option>
           </select>
         </label>
         <p v-if="orderDraft.source === 'portal'" class="hint">{{ t('The customer is locked for orders submitted through the portal.') }}</p>
+        <p v-else-if="orderDraft.paidTotal > 0" class="hint">{{ t('The customer is locked because payments have been recorded for this invoice.') }}</p>
         <p v-else-if="!customers.length" class="hint">{{ t('Add a customer in Customers before entering an order.') }}</p>
         <label>{{ t('Notes') }} <input v-model="orderDraft.notes" :placeholder="t('Delivery details or reference (optional)')" maxlength="1000" /></label>
         <div class="li-head"><span>{{ t('Items') }} <span class="cnt">{{ orderDraft.items.length }}</span></span></div>

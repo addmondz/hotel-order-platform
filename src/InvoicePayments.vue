@@ -126,10 +126,12 @@ async function save() {
 
     <template v-if="summary">
       <dl class="payment-summary" :class="{ settled: summary.balance <= 0 }">
-        <div><dt>{{ t('Total') }}</dt><dd>{{ money(Number(summary.paidTotal) + Number(summary.balance)) }}</dd></div>
+        <div><dt>{{ t('Total') }}</dt><dd>{{ money(summary.total ?? Number(summary.paidTotal) + Number(summary.balance)) }}</dd></div>
         <div><dt>{{ t('Received') }}</dt><dd>{{ money(summary.paidTotal) }}</dd></div>
-        <div class="bal"><dt>{{ t('Balance') }}</dt><dd>{{ money(summary.balance) }}</dd></div>
+        <div v-if="Number(summary.overpaid) > 0" class="bal credit"><dt>{{ t('Credit') }}</dt><dd>{{ money(summary.overpaid) }}</dd></div>
+        <div v-else class="bal"><dt>{{ t('Balance') }}</dt><dd>{{ money(summary.balance) }}</dd></div>
       </dl>
+      <p v-if="Number(summary.overpaid) > 0" class="alert warn overpaid-note" role="note">{{ t('Overpaid {amount}: the invoice was edited below what was already received. Refund the hotel or carry the credit forward.', { amount: money(summary.overpaid) }) }}</p>
       <p class="sr-only">{{ t('Payment status: {status}', { status: t(labels[summary.status]) }) }}</p>
       <button v-if="summary.balance > 0" type="button" class="primary block" :disabled="loading || cannotConfirm" @click="begin"><Icon name="wallet" /> {{ t('Record payment') }}</button>
 
