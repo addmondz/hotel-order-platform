@@ -4,6 +4,7 @@ use App\Http\Controllers\HotelPortalAccountController;
 use App\Http\Controllers\HotelPortalController;
 use App\Http\Controllers\OrderDeskController;
 use App\Http\Controllers\PaymentController;
+use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\StaffAuthController;
 use App\Http\Controllers\TransactionController;
 use Illuminate\Support\Facades\Route;
@@ -50,6 +51,7 @@ Route::prefix('api')->group(function () {
 
     Route::middleware('auth')->group(function () {
         Route::get('/me', [StaffAuthController::class, 'me']);
+        Route::get('/settings', [SettingsController::class, 'show']);
         Route::post('/logout', [StaffAuthController::class, 'logout']);
     });
 
@@ -77,7 +79,10 @@ Route::prefix('api')->group(function () {
         Route::put('/prices', [OrderDeskController::class, 'savePrice']);
         Route::delete('/prices', [OrderDeskController::class, 'deletePrice']);
 
+        Route::put('/settings', [SettingsController::class, 'update']);
+
         Route::get('/orders', [OrderDeskController::class, 'listOrders']);
+        Route::get('/orders/summary', [OrderDeskController::class, 'orderSummary']);
         Route::post('/orders', [OrderDeskController::class, 'createOrder']);
         Route::get('/orders/{id}', [OrderDeskController::class, 'showOrder'])->whereNumber('id');
         Route::put('/orders/{id}', [OrderDeskController::class, 'updateOrder'])->whereNumber('id');
