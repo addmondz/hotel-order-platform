@@ -23,6 +23,10 @@
   --b-inv-fg: #175c46; --b-inv-bg: #e5f4eb;
   --b-paid-fg: #ffffff; --b-paid-bg: #0f4c45;
   --b-grey-fg: #47595f; --b-grey-bg: #eef1f2;
+  --b-unpaid-fg: #a03237; --b-unpaid-bg: #fbecec;
+  /* Tables (spec): header, hover, focus, money states, skeleton, row height and cell padding. */
+  --th-bg: #f6f8f7; --th-fg: #5f6f68; --row-hover: rgba(15,76,69,.045); --row-sel: rgba(15,76,69,.08); --focus: #0f4c45;
+  --credit: #17663f; --skel: #e9eeec; --row-h: 52px; --cell-px: 12px; --edge-px: 16px;
   --shadow: 0 1px 2px rgba(16,32,28,.04), 0 8px 24px -8px rgba(16,32,28,.12);
   /* Radius scale: xs badges · sm controls · md cards/tiles · lg sheets/dialogs/tab bar. List rows are square. */
   --r-xs: 4px; --r-sm: 6px; --r-md: 8px; --r-lg: 12px;
@@ -45,6 +49,9 @@
   --b-open-fg: #a9c1ff; --b-open-bg: rgba(60,110,255,.2); --b-part-fg: #f2c46b; --b-part-bg: rgba(242,196,107,.15);
   --b-inv-fg: #7fd8b0; --b-inv-bg: rgba(60,190,130,.15); --b-paid-fg: #08201b; --b-paid-bg: #7fd8b0;
   --b-grey-fg: #b4c0c3; --b-grey-bg: rgba(255,255,255,.08);
+  --b-unpaid-fg: #ff9aa0; --b-unpaid-bg: rgba(255,120,128,.14);
+  --th-bg: #161a19; --th-fg: #9aa9a3; --row-hover: rgba(255,255,255,.04); --row-sel: rgba(92,194,171,.12); --focus: #5cc2ab;
+  --credit: #7fd8b0; --skel: #202625;
   --shadow: 0 1px 2px rgba(0,0,0,.3), 0 10px 30px -10px rgba(0,0,0,.6);
   color-scheme: dark;
 }
@@ -120,12 +127,12 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .chip.small { min-height: 44px; padding: 0 14px; }
 
 /* ---------- badges ---------- */
-.badge { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-radius: var(--r-xs); font-size: 12px; font-weight: 600; white-space: nowrap; flex: none; }
-.badge::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.badge { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border: 1px solid color-mix(in srgb, currentColor 22%, transparent); border-radius: var(--r-xs); font-size: 12px; line-height: 16px; font-weight: 600; vertical-align: middle; white-space: nowrap; flex: none; }
 .b-open { color: var(--b-open-fg); background: var(--b-open-bg); }
 .b-partial { color: var(--b-part-fg); background: var(--b-part-bg); }
 .b-invoiced, .b-active { color: var(--b-inv-fg); background: var(--b-inv-bg); }
-.b-paid { color: var(--b-paid-fg); background: var(--b-paid-bg); }
+.b-paid { color: var(--b-paid-fg); background: var(--b-paid-bg); border-color: transparent; }
+.b-unpaid { color: var(--b-unpaid-fg); background: var(--b-unpaid-bg); }
 .b-cancelled, .b-inactive { color: var(--b-grey-fg); background: var(--b-grey-bg); }
 
 /* ---------- alerts ---------- */
@@ -179,7 +186,10 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); }
 .avatar { display: grid; place-items: center; flex: none; width: 36px; height: 36px; border-radius: 50%; background: linear-gradient(135deg, #1b6b60, #0f4c45); color: #fff; font-size: 14px; font-weight: 700; }
 .signout-button { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 0 12px; border: 0; border-radius: var(--r-sm); background: transparent; color: #c9d6d8; font-size: 14px; font-weight: 600; }
 .signout-button:hover, .signout-button.selected { background: #243a3d; color: #fff; }
-.content { width: 100%; max-width: 1180px; margin: 0 auto; padding: 32px clamp(20px, 4vw, 56px) 64px; min-width: 0; }
+.content { width: 100%; max-width: 1200px; margin: 0 auto; padding: 32px clamp(20px, 4vw, 56px) 64px; min-width: 0; }
+/* Table spec: 24px side padding at 1024–1279, 32px from 1280. */
+@media (min-width: 1024px) { .content { padding-left: 24px; padding-right: 24px; } }
+@media (min-width: 1280px) { .content { padding-left: 32px; padding-right: 32px; } }
 .topbar { display: none; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
 .page-title { min-width: 0; }
@@ -552,53 +562,91 @@ td small { display: block; color: var(--muted); margin-top: 3px; }
   .segmented label:has(input:checked) { background: var(--bg); }
 }
 
-/* ---------- desktop tables (640px and up; phones keep the row lists) ---------- */
+/* ---------- desktop tables (640px and up; phones keep the row lists) ----------
+   From the UI lead's spec (orderdesk-table-spec/SPEC.md, mockup.css TABLE section).
+   Real <table class="dt"> with table-layout:fixed; widths sit on the <th>.
+   Generic helpers from the mockup (.sub, .ell, .money, .wide …) are scoped to .dt / .tbl-wrap
+   so they don't collide with app classes (.wide in the order actions, .empty, .due …). */
 .muted { color: var(--muted); }
-.dtable .sub { font-size: 12px; color: var(--muted); }
 @media (min-width: 640px) {
   .mobile-list { display: none !important; }
   .list-panel { overflow: clip; }
-  .dtable { display: block; font-size: 14px; }
-  .thead, .trow { display: grid; grid-template-columns: var(--cols); align-items: stretch; }
-  .thead > span, .trow > span { display: flex; flex-direction: column; justify-content: center; align-items: flex-start; gap: 2px; min-width: 0; padding: 10px 16px; }
-  .thead > span + span, .trow > span + span { box-shadow: inset 1px 0 0 var(--hair); }
-  .thead { position: sticky; top: 0; z-index: 5; min-height: 40px; background: var(--group); border-bottom: 1px solid var(--line); color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
-  .thead > span { padding-top: 0; padding-bottom: 0; white-space: nowrap; }
-  .trow { position: relative; width: 100%; min-height: 56px; padding: 0; border: 0; border-bottom: 1px solid var(--hair); border-radius: 0; background: transparent; color: var(--text); font-size: 14px; text-align: left; transition: background-color .15s; }
-  .trow:last-child { border-bottom: 0; }
-  .trow:has(+ .trow.cont) { border-bottom-color: transparent; }
-  button.trow { cursor: pointer; }
-  button.trow:hover:not(:disabled) { background: var(--press); }
-  button.trow:active:not(:disabled) { background: var(--group); }
-  button.trow:disabled { opacity: 1; cursor: progress; }
-  button.trow:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; z-index: 1; }
-  .trow b { font-weight: 600; }
-  .trow .ono { font-size: 14px; font-weight: 700; }
-  .trow .sub { font-size: 12px; color: var(--muted); }
-  .trow .ell { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .trow .stacked > span:not(.sr-only) { display: block; line-height: 1.6; }
-  .thead > .num, .trow > .num { align-items: flex-end; text-align: right; font-variant-numeric: tabular-nums; }
-  .trow > .num { white-space: nowrap; }
-  .trow .chev-cell { align-items: center; color: var(--muted); }
-  .trow .add-btn { min-height: 44px; }
-  .trow .row-actions { justify-content: flex-end; }
-  .t-orders { --cols: minmax(100px, .8fr) minmax(170px, 2fr) minmax(110px, 1fr) minmax(140px, 1fr) minmax(120px, 1fr) minmax(110px, 1fr); }
-  .t-invoices { --cols: minmax(120px, 1fr) 90px minmax(150px, 2fr) 120px 140px 120px 110px; }
-  .t-customers { --cols: minmax(170px, 1.4fr) minmax(140px, 1fr) minmax(180px, 2fr) 48px; }
-  .t-products { --cols: minmax(170px, 2fr) minmax(110px, 1fr) minmax(80px, .8fr) 110px 130px 110px; }
-  .t-catalog { --cols: minmax(170px, 2fr) minmax(110px, 1fr) minmax(80px, .8fr) 110px 170px; }
-  .t-myorders { --cols: 90px minmax(120px, 1fr) 120px 90px 140px 120px 110px; }
-  .t-prices { --cols: minmax(170px, 2fr) minmax(80px, 1fr) 120px 140px 180px; }
-  .t-payments { --cols: 130px minmax(130px, 2fr) minmax(110px, 1fr) 110px 150px; }
-  .panel .dtable { margin: 0 0 4px; border: 1px solid var(--line); border-radius: var(--r-md); overflow: clip; }
-  .panel .dtable .thead { position: static; }
 }
-/* Narrow desktops / tablets: let wide tables scroll sideways instead of squeezing (header no longer sticks). */
-@media (min-width: 640px) and (max-width: 1279.98px) {
-  .dtable { overflow-x: auto; }
-  .dtable > .thead, .dtable > .trow { min-width: 760px; }
-  .dtable .thead { position: static; }
+.tbl-wrap { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-md); }
+.list-panel > .tbl-wrap { border: 0; border-radius: 0; background: transparent; }
+/* Last resort only: set by a ResizeObserver when the wrap is narrower than the table's min-width; the sticky header is lost in this mode. */
+.tbl-wrap.is-scroll { overflow-x: auto; }
+.dt { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 14px; line-height: 20px; color: var(--text); }
+.dt th, .dt td { padding: 0 var(--cell-px); vertical-align: middle; text-align: left; overflow: hidden; min-width: 0; }
+.dt th:first-child, .dt td:first-child { padding-left: var(--edge-px); }
+.dt th:last-child, .dt td:last-child { padding-right: var(--edge-px); }
+.dt .num { text-align: right; font-variant-numeric: tabular-nums; }
+.dt thead th { position: sticky; top: 0; z-index: 2; height: 40px; background: var(--th-bg); border-bottom: 1px solid var(--line); color: var(--th-fg); font-size: 12px; line-height: 16px; font-weight: 600; letter-spacing: .02em; text-transform: none; white-space: nowrap; text-overflow: ellipsis; }
+.panel .tbl-wrap .dt thead th:first-child { border-top-left-radius: 7px; }
+.panel .tbl-wrap .dt thead th:last-child { border-top-right-radius: 7px; }
+.dt .th-lbl { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.dt tbody td { height: var(--row-h); padding-top: 8px; padding-bottom: 8px; border-top: 0; border-bottom: 1px solid var(--hair); }
+.dt tbody tr:last-child td { border-bottom: 0; }
+.dt tbody tr { position: relative; }
+.dt tbody tr:not(.static):hover td { background: var(--row-hover); cursor: pointer; }
+.dt tbody tr:has(.row-link:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
+.dt.is-loading tbody { opacity: .6; transition: opacity .15s; }
+/* Stretched link: the first cell's link covers the whole row; buttons in the row sit above it. */
+.dt .row-link { display: block; width: fit-content; max-width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-align: left; text-decoration: none; outline: none; cursor: pointer; }
+.dt .row-link::after { content: ""; position: absolute; inset: 0; z-index: 0; }
+.dt .row-link:disabled { cursor: progress; opacity: 1; }
+.dt td button:not(.row-link), .dt td a, .dt td .stepper, .dt td .icon-btn { position: relative; z-index: 1; }
+.dt .ono, .dt .strong { font-weight: 600; }
+.dt .tnum { font-variant-numeric: tabular-nums; }
+.dt .ell { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.dt .sub { display: block; font-size: 12px; line-height: 16px; color: var(--muted); font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dt .muted-text { color: var(--muted); }
+.dt .danger-text { color: var(--danger); font-weight: 600; }
+.dt .mono { font-variant-numeric: tabular-nums; letter-spacing: .01em; }
+.dt .money { display: block; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dt .money.due { margin: 0; font-size: inherit; color: var(--due); font-weight: 600; }
+.dt .sub .due { margin: 0; font-size: inherit; color: var(--due); font-weight: 600; }
+.dt .credit { color: var(--credit) !important; font-weight: 600; }
+.dt .icon-btn { display: inline-grid; place-items: center; width: 36px; height: 36px; min-height: 36px; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--muted); cursor: pointer; }
+.dt .icon-btn:hover { background: var(--row-hover); color: var(--text); }
+.dt .c-act { text-align: right; color: var(--muted); }
+.dt td.c-act { padding-left: 0; padding-right: 8px; }
+.dt th.c-act { padding: 0; }
+.dt .stepper { animation: none; }
+.dt .add-btn { min-height: 36px; height: 36px; }
+/* Column widths (table-layout: fixed; widths on <th>). */
+.dt .c-no { width: 104px; } .dt .c-inv { width: 120px; } .dt .c-ord { width: 104px; } .dt .c-date { width: 120px; } .dt .c-date2 { width: 136px; }
+.dt .c-status { width: 144px; } .dt .c-status-s { width: 112px; } .dt .c-money { width: 144px; } .dt .c-money-n { width: 160px; } .dt .c-act { width: 52px; }
+.dt .c-tel { width: 176px; } .dt .c-sku { width: 140px; } .dt .c-unit { width: 112px; } .dt .c-stock { width: 112px; } .dt .c-items { width: 104px; }
+.dt .c-by { width: 200px; } .dt .c-proof { width: 96px; } .dt td.c-proof .icon-btn { margin-left: -8px; } .dt .c-qty { width: 156px; }
+.dt .c-flex2 { width: 38%; } .dt .c-flex-no { min-width: 112px; } .dt .c-actions { width: 168px; }
+.dt .c-txdate { width: 120px; } .dt .c-txref { width: 168px; }
+.t-orders { min-width: 720px; } .t-invoices { min-width: 732px; } .t-customers { min-width: 600px; } .t-products { min-width: 560px; }
+.t-payments { min-width: 520px; } .t-myorders { min-width: 684px; } .t-catalog { min-width: 480px; } .t-prices { min-width: 600px; } .t-tx { min-width: 640px; }
+/* Responsive column sets: hidden columns come back as second lines (.sub) below 1280 / 1440. */
+.dt .wide, .dt .xwide { display: none; }
+.dt .only-narrow, .dt .not-wide, .dt .not-xwide { display: block; }
+@media (min-width: 1280px) {
+  .dt .wide { display: table-cell; }
+  .dt .only-narrow, .dt .not-wide { display: none !important; }
+  .dt .c-money-n { width: 144px; }
+  .t-invoices, .t-orders { min-width: 860px; } .t-products { min-width: 820px; } .t-myorders { min-width: 900px; }
 }
+@media (min-width: 1440px) {
+  .dt .xwide { display: table-cell; }
+  .dt .not-xwide { display: none !important; }
+}
+/* Empty and loading states (8 skeleton rows at the real row height). */
+.dt td.dt-empty { height: 240px; text-align: center; }
+.dt .empty-in { display: grid; justify-items: center; gap: 8px; color: var(--muted); }
+.dt .empty-t { margin: 4px 0 0; font-size: 16px; font-weight: 600; color: var(--text); }
+.dt .empty-h { margin: 0 0 8px; font-size: 14px; }
+.dt .skel i { display: block; height: 12px; border-radius: var(--r-xs); background: var(--skel); }
+.dt .skel td.num i { margin-left: auto; }
+@media (prefers-reduced-motion: no-preference) { .dt .skel i { animation: dt-pulse 1.2s ease-in-out infinite; } @keyframes dt-pulse { 50% { opacity: .5; } } }
+/* Inside detail panels (payment history) the table gets its own frame; the header doesn't stick there. */
+.panel .tbl-wrap { margin: 0 0 4px; }
+.panel .dt thead th { position: static; }
 /* Payment history rows: same height with or without a receipt; Receipt link has a 44px hit area that doesn't grow the row. */
 .payment-history .row-item { min-height: 76px; }
 .payment-history .row-item .row { min-height: 22px; }
@@ -644,23 +692,22 @@ td.amount { text-align: right; }
 .inline-retry { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px; margin: 12px 16px; }
 .list-count { margin: 0; padding: 10px 20px 0; font-size: 12px; font-weight: 600; color: var(--muted); }
 
-/* Desktop pager: info left, pages right, 36px buttons. */
-.pager { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 20px; padding: 12px 16px; border-top: 1px solid var(--hair); font-size: 14px; }
-.pager-info { margin: 0; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.pager-per { display: flex; align-items: center; gap: 8px; margin-right: auto; font-size: 14px; font-weight: 400; color: var(--muted); white-space: nowrap; }
-.pager-per select { width: auto; min-height: 36px; height: 36px; padding: 0 32px 0 10px; font-size: 14px; background-position: right 6px center; }
-.pager-pages { display: flex; align-items: center; gap: 4px; }
-.pg { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 36px; height: 36px; padding: 0 10px; border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); color: var(--text); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
-.pg.num { padding: 0 6px; }
-.pg:hover:not(:disabled):not(.current) { background: var(--group); }
-.pg:disabled { opacity: .45; cursor: default; }
+/* Desktop pager (spec §9): info left, rows-per-page, then arrow-only ‹ › with page numbers; 36px targets. */
+.pager { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 10px 12px 10px 16px; border-top: 1px solid var(--line); font-size: 14px; }
+.pager-info { margin: 0 auto 0 0; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pager-per { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; font-weight: 400; color: var(--muted); white-space: nowrap; }
+.pager-per select { width: auto; height: 36px; min-height: 36px; padding: 0 28px 0 10px; border: 1px solid var(--input); border-radius: var(--r-sm); background-color: var(--surface); color: var(--text); font-size: 14px; font-family: inherit; background-position: right 6px center; }
+.pager-pages { display: flex; align-items: center; gap: 4px; list-style: none; margin: 0; padding: 0; }
+.pg { display: inline-grid; place-items: center; min-width: 36px; height: 36px; min-height: 36px; padding: 0 6px; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--text); font-weight: 600; font-size: 14px; line-height: 1; font-family: inherit; font-variant-numeric: tabular-nums; cursor: pointer; }
+.pg:hover:not(:disabled):not(.current) { background: var(--th-bg); border-color: var(--line); }
+.pg.arrow { border-color: var(--line); background: var(--surface); }
+.pg:disabled { color: var(--muted); opacity: .5; cursor: not-allowed; }
 .pg.current { background: var(--brand); border-color: var(--brand); color: #fff; opacity: 1; }
-:root[data-theme="dark"] .pg.current { background: var(--accent); border-color: var(--accent); color: #0a0c0c; }
-.pg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.pg-gap { min-width: 20px; text-align: center; color: var(--muted); }
-/* Keep the table height steady while the next page loads. */
-.dtable.is-loading { opacity: .6; transition: opacity .15s; min-height: 280px; }
-.dtable .skeleton { padding: 12px 16px; }
+:root[data-theme="dark"] .pg.current { background: var(--accent); border-color: var(--accent); color: #08201b; }
+.pg:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.pg-gap { display: inline-grid; place-items: center; width: 24px; color: var(--muted); }
+@media (max-width: 1279.98px) { .pager-per .lbl-long { display: none; } }
+@media (min-width: 1280px) { .pager-per .lbl-short { display: none; } }
 
 /* Money input with a currency prefix. */
 .money-input { position: relative; display: block; }
@@ -704,10 +751,13 @@ td.amount { text-align: right; }
 
 /* Round 4: overpayment credit, revised invoices, change history */
 .alert.warn { background: var(--b-part-bg); color: var(--due); }
-.credit-text { color: var(--b-inv-fg) !important; font-weight: 600; }
+.credit-text { color: var(--credit) !important; font-weight: 600; }
 .payment-summary .credit dd { color: var(--b-inv-fg); }
 .overpaid-note { margin-top: 10px; }
 .revised-note { margin: 2px 0 0; font-size: 13px; color: var(--muted); }
+/* Phones hide the document head, so the revised note also rides in the page header there. */
+.revised-inline { display: none; }
+@media (max-width: 639.98px) { .revised-inline { display: inline; } }
 .order-history { padding: 14px 18px; }
 .order-history > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; min-height: 32px; }
 .order-history > summary::-webkit-details-marker { display: none; }

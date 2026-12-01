@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import BrandLogo from './BrandLogo.vue'
 import PasswordField from './PasswordField.vue'
@@ -14,6 +14,10 @@ import TabBar from './ui/TabBar.vue'
 import SearchField from './ui/SearchField.vue'
 import MoneyInput from './ui/MoneyInput.vue'
 import Pager from './ui/Pager.vue'
+import TableWrap from './ui/TableWrap.vue'
+import BalanceCell from './ui/BalanceCell.vue'
+import SkeletonRows from './ui/SkeletonRows.vue'
+import StockText from './ui/StockText.vue'
 import ListFooter from './ui/ListFooter.vue'
 import Toast from './ui/Toast.vue'
 import OrderHistory from './ui/OrderHistory.vue'
@@ -149,6 +153,11 @@ const productChips = computed(() => {
     { key: 'inactive', label: t('Inactive'), count: counts.inactive ?? 0 },
   ]
 })
+// Table helpers: an unpaid invoice gets the red "Belum dibayar" badge; product second lines.
+const invoiceBadge = o => orderState(o) === 'invoiced' ? 'b-unpaid' : 'b-' + orderState(o)
+const unitNames = p => (p.units ?? []).map(u => u.unit).join(', ')
+const unitPrices = p => (p.units ?? []).map(u => u.unit + ' ' + money(u.price)).join(' · ')
+const productMeta = p => [p.sku, unitNames(p)].filter(Boolean).join(' · ')
 const hasOrderFilters = computed(() => filter.value !== 'all' || !!dateFrom.value || !!dateTo.value || !!search.value.trim())
 const productFor = id => products.value.find(p => String(p.id) === String(id))
 const unitFor = (id, unit) => productFor(id)?.units?.find(u => u.unit === unit)
@@ -264,7 +273,10 @@ onMounted(async () => {
     requestedPath.value = ''
     syncSessionUrl()
     if (isHotelSession.value) await loadSettings()
-    else await refresh(true)
+    else {
+      await refresh(true)
+      await openDetailFromUrl()
+    }
   } catch (e) {
     if (e.status !== 401) error.value = e.message
   } finally {
@@ -316,8 +328,9 @@ function signOut() {
 }
 
 function navigate(key, updateUrl = true) {
+  // A section change is a history entry of its own (Back returns to the previous section).
   if (updateUrl && session.value && !isHotelSession.value && staffPaths[key] && currentPath() + window.location.search !== staffPaths[key]) {
-    window.history.replaceState(window.history.state, '', staffPaths[key])
+    window.history.pushState(null, '', staffPaths[key])
   }
   page.value = key
   if (key === 'prices') {
@@ -333,20 +346,97 @@ function navigate(key, updateUrl = true) {
   window.scrollTo(0, 0)
   if (session.value && !isHotelSession.value) startList()
 }
+// In-app Back: when the detail has its own history entry, step back through history
+// (the popstate handler closes the detail), so the browser/Android Back stays in step.
 function back() {
+  clearMessages()
+  if (window.history.state?.odDetail) { window.history.back(); return }
+  closeDetail()
+  const url = listUrl()
+  if (url !== window.location.pathname + window.location.search) window.history.replaceState(window.history.state, '', url)
+}
+function closeDetail() {
   mode.value = ''
   orderView.value = null
   draft.value = null
-  clearMessages()
   if (stale.has(page.value)) { stale.delete(page.value); listScroll = 0; currentList.value?.reload({ keepPage: true }) }
   else currentList.value?.resume()
   // Return to the same place in the list, with the pages already loaded.
   nextTick(() => window.scrollTo(0, listScroll))
 }
 function leaveListForDetail() {
-  if (!mode.value) listScroll = window.scrollY
+  if (!mode.value) { listScroll = window.scrollY; lastListUrl = listUrl() }
   currentList.value?.leave()
 }
+
+// ---- Back/forward history ----
+// Sections are paths (/admin/orders …), list filters are query parameters (usePaged), and an open
+// detail adds ?order= / ?customer= / ?product= to the list URL on an entry of its own.
+const DETAIL_KEYS = ['order', 'customer', 'product']
+let lastListUrl = ''
+function listUrl() {
+  const q = new URLSearchParams(window.location.search)
+  DETAIL_KEYS.forEach(k => q.delete(k))
+  const rest = q.toString()
+  return window.location.pathname + (rest ? '?' + rest : '')
+}
+function pushDetail(key, value) {
+  const q = new URLSearchParams(window.location.search)
+  DETAIL_KEYS.forEach(k => q.delete(k))
+  q.set(key, String(value))
+  const path = staffPaths[page.value] || window.location.pathname
+  const url = path + '?' + q.toString()
+  if (url === window.location.pathname + window.location.search) return
+  if (window.history.state?.odDetail) window.history.replaceState({ odDetail: true }, '', url)
+  else window.history.pushState({ odDetail: true }, '', url)
+}
+// Open the detail named in the URL (deep link, Back/Forward). Returns true when one was opened.
+async function openDetailFromUrl() {
+  const q = new URLSearchParams(window.location.search)
+  const id = key => { const v = q.get(key); return v === 'new' ? 'new' : (/^\d{1,15}$/.test(v || '') ? v : '') }
+  const order = id('order'), customer = id('customer'), product = id('product')
+  if (order && order !== 'new') {
+    if (!(mode.value === 'view-order' && String(orderView.value?.id) === order)) await openOrder(order, { fromHistory: true })
+    return true
+  }
+  if (customer) {
+    if (!(mode.value === 'edit-customer' && String(draft.value?.id ?? 'new') === customer)) editCustomer(customer === 'new' ? null : customers.value.find(c => String(c.id) === customer) || null, { fromHistory: true })
+    return true
+  }
+  if (product) {
+    if (!(mode.value === 'edit-product' && String(draft.value?.id ?? 'new') === product)) editProduct(product === 'new' ? null : products.value.find(p => String(p.id) === product) || null, { fromHistory: true })
+    return true
+  }
+  return false
+}
+async function onPopState() {
+  if (!session.value || isHotelSession.value) return
+  const key = pageForPath(currentPath())
+  const pageChanged = key !== page.value
+  if (pageChanged) {
+    for (const [k, list] of Object.entries(lists)) if (k !== key) list.leave()
+    page.value = key
+    if (key === 'prices') { pricingCustomer.value = ''; pricingDraft.value = null; priceList.clear() }
+  }
+  if (await openDetailFromUrl()) return
+  const fromDetail = !!mode.value
+  if (fromDetail) {
+    mode.value = ''
+    orderView.value = null
+    draft.value = null
+  }
+  if (!pageChanged && fromDetail && listUrl() === lastListUrl && !stale.has(page.value)) {
+    currentList.value?.resume()
+    nextTick(() => window.scrollTo(0, listScroll))
+    return
+  }
+  stale.delete(page.value)
+  if (!fromDetail || pageChanged) window.scrollTo(0, 0)
+  const list = currentList.value
+  if (list && !(page.value === 'prices' && !pricingCustomer.value)) await list.start({ reset: true }).catch(() => {})
+}
+onMounted(() => window.addEventListener('popstate', onPopState))
+onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
 
 // Filters reset the list to page 1. Typing in search waits 300 ms.
 let searchTimer = null
@@ -359,11 +449,20 @@ function searchSilently(value) {
 watch(search, () => {
   if (quietSearch || quietFilters) return
   clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => { if (!mode.value) currentList.value?.reload() }, 300)
+  searchTimer = setTimeout(() => { if (!mode.value) currentList.value?.reload({ push: true }) }, 300)
 })
-watch([filter, dateFrom, dateTo], () => { if (!quietFilters && page.value === 'orders' && !mode.value) orderList.reload() })
-watch(invoiceFilter, () => { if (!quietFilters && page.value === 'invoices' && !mode.value) invoiceList.reload() })
-watch(productFilter, () => { if (!quietFilters && page.value === 'products' && !mode.value) productList.reload() })
+// "Clear filters" on a filtered empty list: back to all rows in one reload.
+function clearFilters() {
+  quietFilters = true
+  filter.value = 'all'; dateFrom.value = ''; dateTo.value = ''
+  invoiceFilter.value = 'all'; productFilter.value = 'all'
+  searchSilently('')
+  nextTick(() => { quietFilters = false })
+  currentList.value?.reload({ push: true })
+}
+watch([filter, dateFrom, dateTo], () => { if (!quietFilters && page.value === 'orders' && !mode.value) orderList.reload({ push: true }) })
+watch(invoiceFilter, () => { if (!quietFilters && page.value === 'invoices' && !mode.value) invoiceList.reload({ push: true }) })
+watch(productFilter, () => { if (!quietFilters && page.value === 'products' && !mode.value) productList.reload({ push: true }) })
 watch(isDesktop, () => { if (!mode.value && session.value && !isHotelSession.value) currentList.value?.reload({ keepPage: true }) })
 
 async function loadPrices(id) {
@@ -401,6 +500,7 @@ function newOrder() {
 function changeOrderCustomer() {
   return action(async () => {
     const id = orderDraft.value.customerId
+    orderDraft.value.moveConfirmed = false
     const rows = await loadPrices(id)
     if (orderDraft.value?.customerId !== id) return
     draftPrices = rows
@@ -410,13 +510,14 @@ function changeOrderCustomer() {
     }
   })
 }
-function openOrder(id) {
+function openOrder(id, { fromHistory = false } = {}) {
   return action(async () => {
     const order = resource(await api('/orders/' + id), 'order')
     leaveListForDetail()
     orderView.value = order
     if (page.value !== 'invoices' && page.value !== 'orders') { page.value = 'orders'; stale.add('orders') }
     mode.value = 'view-order'
+    if (!fromHistory) pushDetail('order', order.id)
     window.scrollTo(0, 0)
   })
 }
@@ -456,6 +557,18 @@ function saveOrder() {
     const d = orderDraft.value
     if (!d.items.length) throw new Error(t('Add at least one item to save the order.'))
     if (!canSaveOrder.value) throw new Error(t('Choose a customer and complete every item before saving.'))
+    // Moving an issued invoice to another hotel re-addresses the bill: ask first.
+    const before = d.id ? orderView.value : null
+    if (before && before.status === 'invoiced' && String(before.customerId) !== String(d.customerId) && !d.moveConfirmed) {
+      const to = customers.value.find(c => String(c.id) === String(d.customerId))?.name || ''
+      confirm.value = {
+        moveHotel: true,
+        title: t('Move invoice {invoice} to {customer}?', { invoice: before.invoiceNumber || orderCode(before.id), customer: to }),
+        message: t('The invoice keeps its number, but it will be billed to {to} instead of {from}, and reprints will show the new hotel. The move is recorded in the order history.', { to, from: before.customerName }),
+        label: t('Move invoice'), cancel: t('Keep editing'), danger: false,
+      }
+      return
+    }
     const body = {
       customerId: Number(d.customerId),
       notes: d.notes,
@@ -472,8 +585,11 @@ function saveOrder() {
     mode.value = 'view-order'
     orderSheet.value = false
     if (!d.id) {
+      quietFilters = true
       filter.value = 'all'; dateFrom.value = ''; dateTo.value = ''; searchSilently('')
+      nextTick(() => { quietFilters = false })
       stale.add('orders')
+      pushDetail('order', data.id)
     } else {
       orderList.patch(data)
       invoiceList.patch(data)
@@ -543,12 +659,13 @@ async function paymentsChanged() {
   } catch { /* The payment itself was saved; the list refreshes on the next visit. */ }
 }
 
-function editCustomer(item) {
+function editCustomer(item, { fromHistory = false } = {}) {
   clearMessages()
-  if (page.value !== 'customers') navigate('customers')
+  if (page.value !== 'customers') navigate('customers', !fromHistory)
   leaveListForDetail()
   draft.value = item ? { ...item, code: item.code || '', address: item.address || '' } : { name: '', phone: '', notes: '', code: '', address: '' }
   mode.value = 'edit-customer'
+  if (!fromHistory) pushDetail('customer', item?.id ?? 'new')
   window.scrollTo(0, 0)
 }
 function saveCustomer() {
@@ -571,13 +688,14 @@ const nextProductCode = computed(() => {
   const used = (products.value || []).map(p => p.sku || '').filter(c => new RegExp('^' + letter + '\\d{4}$', 'i').test(c)).map(c => Number(c.slice(1)))
   return letter + String(Math.min(9999, (used.length ? Math.max(...used) : 0) + 1)).padStart(4, '0')
 })
-function editProduct(item) {
+function editProduct(item, { fromHistory = false } = {}) {
   clearMessages()
   leaveListForDetail()
   draft.value = item
     ? { ...item, units: item.units.map(u => ({ ...u, price: String(u.price), key: ++localItemId })) }
     : { name: '', sku: '', active: true, units: [{ unit: 'pcs', price: '', stock: '', key: ++localItemId }] }
   mode.value = 'edit-product'
+  if (!fromHistory) pushDetail('product', item?.id ?? 'new')
   window.scrollTo(0, 0)
 }
 function addUnit() {
@@ -628,6 +746,11 @@ function removePrice(item) {
   confirm.value = { remove: item, title: t('Remove this custom price?'), message: t('Future orders for this customer will use the base price.'), label: t('Remove price'), cancel: t('Keep price'), danger: true }
 }
 function confirmAction() {
+  if (confirm.value?.moveHotel) {
+    confirm.value = null
+    if (orderDraft.value) orderDraft.value.moveConfirmed = true
+    return saveOrder()
+  }
   if (confirm.value?.discard) {
     confirm.value = null
     orderSheet.value = false
@@ -734,7 +857,7 @@ async function currencyChanged() {
           <span v-if="savedOrder" class="badge" :class="'b-' + savedState">{{ stateLabel(savedState) }}</span>
           <h1>{{ pageTitle }}</h1>
           <p v-if="!mode && section.subtitle">{{ section.subtitle }}</p>
-          <p v-else-if="savedOrder">{{ orderCode(savedOrder.id) }}<template v-if="savedOrder.invoiceNumber"> · {{ savedOrder.invoiceNumber }}</template> · {{ date(savedOrder.createdAt) }}<template v-if="savedOrder.source === 'portal'"> · {{ t('Hotel portal') }}</template></p>
+          <p v-else-if="savedOrder">{{ orderCode(savedOrder.id) }}<template v-if="savedOrder.invoiceNumber"> · {{ savedOrder.invoiceNumber }}</template> · {{ date(savedOrder.createdAt) }}<template v-if="savedOrder.source === 'portal'"> · {{ t('Hotel portal') }}</template><span v-if="savedOrder.revisedAt" class="revised-inline"> · {{ t('Revised {date}', { date: date(savedOrder.revisedAt) }) }}</span></p>
         </div>
         <div class="page-actions">
           <button v-if="createAction" class="primary desktop-only" :disabled="busy" type="button" @click="createAction.run()"><Icon name="plus" /> {{ createAction.label }}</button>
@@ -766,32 +889,43 @@ async function currencyChanged() {
         </div>
         <section class="list-panel" :aria-label="t('Orders')" :aria-busy="orderList.loading.value">
           <p class="list-count">{{ plural(orderList.total.value, 'order') }}</p>
-          <div v-if="orderList.items.value.length || (isDesktop && orderList.loading.value)" class="dtable desktop-only t-orders" :class="{ 'is-loading': orderList.loading.value }">
-            <div class="thead" aria-hidden="true"><span>{{ t('Order #') }}</span><span>{{ t('Customer') }}</span><span>{{ t('Date') }}</span><span>{{ t('Status') }}</span><span class="num">{{ t('Balance due') }}</span><span class="num">{{ t('Total') }}</span></div>
-            <template v-if="!orderList.loading.value || orderList.items.value.length">
-              <button v-for="o in orderList.items.value" :key="o.id" class="trow" type="button" :disabled="busy" @click="openOrder(o.id)">
-                <span><b class="ono">{{ orderCode(o.id) }}</b><small v-if="o.invoiceNumber" class="sub">{{ o.invoiceNumber }}</small></span>
-                <span><span class="sr-only">, </span><span class="ell">{{ o.customerName }}</span><small v-if="o.source === 'portal'" class="sub">{{ t('Hotel portal') }}</small></span>
-                <span><span class="sr-only">, </span>{{ date(o.createdAt) }}</span>
-                <span><span class="sr-only">, </span><span class="badge" :class="'b-' + orderState(o)">{{ stateLabel(orderState(o)) }}</span></span>
-                <span class="num"><span class="sr-only">, </span><template v-if="o.status === 'invoiced' && Number(o.balance) > 0"><span class="due-text">{{ money(o.balance) }}</span><span class="sr-only"> {{ t('due') }}</span></template><template v-else-if="orderState(o) === 'paid'"><span v-if="Number(o.overpaid) > 0" class="credit-text">{{ t('Overpaid {amount}', { amount: money(o.overpaid) }) }}</span><span v-else class="muted">{{ t('Paid') }}</span></template><span v-else class="muted" aria-hidden="true">—</span></span>
-                <span class="num"><span class="sr-only">, </span><span class="sr-only">{{ t('total') }} </span><b>{{ money(o.total) }}</b></span>
-              </button>
-            </template>
-            <div v-else class="skeleton" aria-hidden="true"><div v-for="n in 6" :key="n" class="sk-row"><span class="sk w60"></span><span class="sk w30"></span></div></div>
-          </div>
+          <TableWrap v-if="orderList.items.value.length || (isDesktop && orderList.loading.value)">
+            <table class="dt t-orders" :class="{ 'is-loading': orderList.loading.value && orderList.items.value.length }" :aria-label="t('Order list')">
+              <thead><tr>
+                <th scope="col" class="c-no"><span class="th-lbl">{{ t('Order #') }}</span></th>
+                <th scope="col"><span class="th-lbl">{{ t('Customer') }}</span></th>
+                <th scope="col" class="c-date"><span class="th-lbl">{{ t('Date') }}</span></th>
+                <th scope="col" class="c-status"><span class="th-lbl">{{ t('Status') }}</span></th>
+                <th scope="col" class="num c-money wide"><span class="th-lbl">{{ t('Balance due') }}</span></th>
+                <th scope="col" class="num c-money c-money-n"><span class="th-lbl">{{ t('Total') }}</span></th>
+                <th scope="col" class="c-act"><span class="sr-only">{{ t('Open details') }}</span></th>
+              </tr></thead>
+              <tbody v-if="orderList.items.value.length">
+                <tr v-for="o in orderList.items.value" :key="o.id">
+                  <td class="c-no"><button type="button" class="row-link ono" :disabled="busy" :aria-label="t('Open order {code}', { code: orderCode(o.id) })" @click="openOrder(o.id)">{{ orderCode(o.id) }}</button><span v-if="o.invoiceNumber" class="sub tnum">{{ o.invoiceNumber }}</span></td>
+                  <td><span class="ell strong" :title="o.customerName">{{ o.customerName }}</span><span v-if="o.source === 'portal'" class="sub">{{ t('Hotel portal') }}</span></td>
+                  <td class="c-date tnum">{{ date(o.createdAt) }}</td>
+                  <td class="c-status"><span class="badge" :class="'b-' + orderState(o)">{{ stateLabel(orderState(o)) }}</span></td>
+                  <td class="num c-money wide"><BalanceCell :order="o" /></td>
+                  <td class="num c-money c-money-n"><span class="sr-only">{{ t('total') }} </span><span class="money strong">{{ money(o.total) }}</span><BalanceCell :order="o" as="sub" /></td>
+                  <td class="c-act" aria-hidden="true"><Icon name="arrow" :size="18" /></td>
+                </tr>
+              </tbody>
+              <tbody v-else><SkeletonRows :cols="['c-no', '', 'c-date', 'c-status', 'num wide', 'num', 'c-act']" /></tbody>
+            </table>
+            <Pager v-if="orderList.total.value" :page="orderList.page.value" :per="orderList.per.value" :total="orderList.total.value" :loading="orderList.loading.value" :label="t('Order pages')" @go="orderList.goTo" @per="orderList.setPer" />
+          </TableWrap>
           <div v-if="orderList.items.value.length" class="list mobile-list">
             <button v-for="o in orderList.items.value" :key="o.id" class="row-item" type="button" :disabled="busy" @click="openOrder(o.id)">
               <span class="row"><span class="ono">{{ orderCode(o.id) }}<small v-if="o.invoiceNumber"> · {{ o.invoiceNumber }}</small></span><span class="badge" :class="'b-' + orderState(o)">{{ stateLabel(orderState(o)) }}</span></span>
               <span class="row"><span class="cname">{{ o.customerName }}<template v-if="o.source === 'portal'"> · {{ t('Hotel portal') }}</template></span></span>
-              <span class="row"><span class="meta">{{ date(o.createdAt) }}</span><span class="right-col"><span v-if="orderState(o) === 'partial'" class="due">{{ t('{amount} due', { amount: money(o.balance) }) }}</span><span class="amt">{{ money(o.total) }}</span></span></span>
+              <span class="row"><span class="meta">{{ date(o.createdAt) }}</span><span class="right-col"><span v-if="orderState(o) === 'partial'" class="due">{{ t('{amount} due', { amount: money(o.balance) }) }}</span><span v-else-if="Number(o.overpaid) > 0" class="due credit-text">{{ t('Overpaid {amount}', { amount: money(o.overpaid) }) }}</span><span class="amt">{{ money(o.total) }}</span></span></span>
             </button>
           </div>
           <div v-else-if="orderList.loading.value" class="skeleton mobile-only" aria-hidden="true"><div v-for="n in 3" :key="n" class="sk-row"><span class="sk w60"></span><span class="sk w30"></span></div></div>
-          <div v-if="!orderList.items.value.length && orderList.loaded.value && !orderList.loading.value" class="empty"><div class="empty-icon"><Icon name="orders" :size="34" /></div><h2>{{ hasOrderFilters ? t('No matching orders') : t('No orders yet') }}</h2><p>{{ hasOrderFilters ? t('Try another search, status or date.') : t('Add a customer and a product, then enter your first order.') }}</p></div>
+          <div v-if="!orderList.items.value.length && orderList.loaded.value && !orderList.loading.value" class="empty"><div class="empty-icon"><Icon name="orders" :size="34" /></div><h2>{{ hasOrderFilters ? t('No matching orders') : t('No orders yet') }}</h2><p>{{ hasOrderFilters ? t('Try another search, status or date.') : t('Add a customer and a product, then enter your first order.') }}</p><button v-if="hasOrderFilters" class="secondary" type="button" :disabled="busy" @click="clearFilters">{{ t('Clear filters') }}</button></div>
           <div v-if="orderList.error.value && !orderList.items.value.length" class="alert error inline-retry" role="alert">{{ orderList.error.value }} <button class="text-button" type="button" @click="orderList.reload({ keepPage: true })">{{ t('Try again') }}</button></div>
-          <ListFooter v-if="orderList.items.value.length" :count="orderList.items.value.length" :total="orderList.total.value" :loading="orderList.loading.value" :error="orderList.error.value" @more="orderList.more()" />
-          <Pager v-if="orderList.total.value" :page="orderList.page.value" :per="orderList.per.value" :total="orderList.total.value" :loading="orderList.loading.value" :label="t('Order pages')" @go="orderList.goTo" @per="orderList.setPer" />
+          <ListFooter v-if="orderList.items.value.length" :count="orderList.items.value.length" :has-more="orderList.hasMore.value" :total="orderList.total.value" :loading="orderList.loading.value" :error="orderList.error.value" @more="orderList.more()" />
         </section>
       </template>
 
@@ -808,33 +942,45 @@ async function currencyChanged() {
           <div class="search-row"><SearchField v-model="search" :label="t('Search invoices')" :placeholder="t('Invoice, order or hotel')" /></div>
         </div>
         <section class="list-panel" :aria-label="t('Invoices')" :aria-busy="invoiceList.loading.value">
-          <div v-if="invoiceList.items.value.length || (isDesktop && invoiceList.loading.value)" class="dtable desktop-only t-invoices" :class="{ 'is-loading': invoiceList.loading.value }">
-            <div class="thead" aria-hidden="true"><span>{{ t('Invoice #') }}</span><span>{{ t('Order #') }}</span><span>{{ t('Customer') }}</span><span>{{ t('Issued') }}</span><span>{{ t('Status') }}</span><span class="num">{{ t('Balance due') }}</span><span class="num">{{ t('Total') }}</span></div>
-            <template v-if="!invoiceList.loading.value || invoiceList.items.value.length">
-              <button v-for="o in invoiceList.items.value" :key="o.id" class="trow" type="button" :disabled="busy" @click="openOrder(o.id)">
-                <span><b class="ono">{{ o.invoiceNumber || '—' }}</b></span>
-                <span><span class="sr-only">, </span>{{ orderCode(o.id) }}</span>
-                <span><span class="sr-only">, </span><span class="ell">{{ o.customerName }}</span></span>
-                <span><span class="sr-only">, </span><span class="sr-only">{{ t('issued') }} </span>{{ date(o.issuedAt) }}</span>
-                <span><span class="sr-only">, </span><span class="badge" :class="'b-' + orderState(o)">{{ orderState(o) === 'invoiced' ? t('Unpaid') : stateLabel(orderState(o)) }}</span></span>
-                <span class="num"><span class="sr-only">, </span><template v-if="orderState(o) !== 'paid'"><span class="due-text">{{ money(o.balance ?? o.total) }}</span><span class="sr-only"> {{ t('due') }}</span></template><span v-else-if="Number(o.overpaid) > 0" class="credit-text">{{ t('Overpaid {amount}', { amount: money(o.overpaid) }) }}</span><span v-else class="muted">{{ t('Paid') }}</span></span>
-                <span class="num"><span class="sr-only">, </span><span class="sr-only">{{ t('total') }} </span><b>{{ money(o.total) }}</b></span>
-              </button>
-            </template>
-            <div v-else class="skeleton" aria-hidden="true"><div v-for="n in 6" :key="n" class="sk-row"><span class="sk w60"></span><span class="sk w30"></span></div></div>
-          </div>
+          <TableWrap v-if="invoiceList.items.value.length || (isDesktop && invoiceList.loading.value)">
+            <table class="dt t-invoices" :class="{ 'is-loading': invoiceList.loading.value && invoiceList.items.value.length }" :aria-label="t('Invoice list')">
+              <thead><tr>
+                <th scope="col" class="c-inv"><span class="th-lbl">{{ t('Invoice #') }}</span></th>
+                <th scope="col" class="c-ord xwide"><span class="th-lbl">{{ t('Order #') }}</span></th>
+                <th scope="col"><span class="th-lbl">{{ t('Customer') }}</span></th>
+                <th scope="col" class="c-date"><span class="th-lbl">{{ t('Issued') }}</span></th>
+                <th scope="col" class="c-status"><span class="th-lbl">{{ t('Status') }}</span></th>
+                <th scope="col" class="num c-money wide"><span class="th-lbl">{{ t('Balance due') }}</span></th>
+                <th scope="col" class="num c-money c-money-n"><span class="th-lbl">{{ t('Total') }}</span></th>
+                <th scope="col" class="c-act"><span class="sr-only">{{ t('Open details') }}</span></th>
+              </tr></thead>
+              <tbody v-if="invoiceList.items.value.length">
+                <tr v-for="o in invoiceList.items.value" :key="o.id">
+                  <td class="c-inv"><button type="button" class="row-link ono tnum" :disabled="busy" :aria-label="t('Open invoice {code}', { code: o.invoiceNumber || orderCode(o.id) })" @click="openOrder(o.id)">{{ o.invoiceNumber || '—' }}</button><span class="sub not-xwide">{{ t('Order {code}', { code: orderCode(o.id) }) }}</span></td>
+                  <td class="c-ord xwide tnum">{{ orderCode(o.id) }}</td>
+                  <td><span class="ell strong" :title="o.customerName">{{ o.customerName }}</span></td>
+                  <td class="c-date tnum"><span class="sr-only">{{ t('issued') }} </span>{{ date(o.issuedAt) }}</td>
+                  <td class="c-status"><span class="badge" :class="invoiceBadge(o)">{{ orderState(o) === 'invoiced' ? t('Unpaid') : stateLabel(orderState(o)) }}</span></td>
+                  <td class="num c-money wide"><BalanceCell :order="o" /></td>
+                  <td class="num c-money c-money-n"><span class="sr-only">{{ t('total') }} </span><span class="money strong">{{ money(o.total) }}</span><BalanceCell :order="o" as="sub" /></td>
+                  <td class="c-act" aria-hidden="true"><Icon name="arrow" :size="18" /></td>
+                </tr>
+              </tbody>
+              <tbody v-else><SkeletonRows :cols="['c-inv', 'xwide', '', 'c-date', 'c-status', 'num wide', 'num', 'c-act']" /></tbody>
+            </table>
+            <Pager v-if="invoiceList.total.value" :page="invoiceList.page.value" :per="invoiceList.per.value" :total="invoiceList.total.value" :loading="invoiceList.loading.value" :label="t('Invoice pages')" @go="invoiceList.goTo" @per="invoiceList.setPer" />
+          </TableWrap>
           <div v-if="invoiceList.items.value.length" class="list mobile-list">
             <button v-for="o in invoiceList.items.value" :key="o.id" class="row-item" type="button" :disabled="busy" @click="openOrder(o.id)">
-              <span class="row"><span class="ono">{{ o.invoiceNumber || orderCode(o.id) }}</span><span class="badge" :class="'b-' + orderState(o)">{{ orderState(o) === 'invoiced' ? t('Unpaid') : stateLabel(orderState(o)) }}</span></span>
+              <span class="row"><span class="ono">{{ o.invoiceNumber || orderCode(o.id) }}</span><span class="badge" :class="invoiceBadge(o)">{{ orderState(o) === 'invoiced' ? t('Unpaid') : stateLabel(orderState(o)) }}</span></span>
               <span class="row"><span class="cname">{{ o.customerName }}</span></span>
               <span class="row"><span class="meta">{{ t('Issued {date}', { date: date(o.issuedAt) }) }} · {{ orderCode(o.id) }}</span><span class="right-col"><span v-if="orderState(o) !== 'paid'" class="due">{{ t('{amount} due', { amount: money(o.balance ?? o.total) }) }}</span><span v-else-if="Number(o.overpaid) > 0" class="due credit-text">{{ t('Overpaid {amount}', { amount: money(o.overpaid) }) }}</span><span class="amt">{{ money(o.total) }}</span></span></span>
             </button>
           </div>
           <div v-else-if="invoiceList.loading.value" class="skeleton mobile-only" aria-hidden="true"><div v-for="n in 3" :key="n" class="sk-row"><span class="sk w60"></span><span class="sk w30"></span></div></div>
-          <div v-if="!invoiceList.items.value.length && invoiceList.loaded.value && !invoiceList.loading.value" class="empty"><div class="empty-icon"><Icon name="invoice" :size="34" /></div><h2>{{ invoiceStats.total ? t('No matching invoices') : t('No invoices yet') }}</h2><p>{{ invoiceStats.total ? t('Try another search or status.') : t('Generate an invoice from an open order.') }}</p></div>
+          <div v-if="!invoiceList.items.value.length && invoiceList.loaded.value && !invoiceList.loading.value" class="empty"><div class="empty-icon"><Icon name="invoice" :size="34" /></div><h2>{{ invoiceStats.total ? t('No matching invoices') : t('No invoices yet') }}</h2><p>{{ invoiceStats.total ? t('Try another search or status.') : t('Generate an invoice from an open order.') }}</p><button v-if="invoiceFilter !== 'all' || search.trim()" class="secondary" type="button" :disabled="busy" @click="clearFilters">{{ t('Clear filters') }}</button></div>
           <div v-if="invoiceList.error.value && !invoiceList.items.value.length" class="alert error inline-retry" role="alert">{{ invoiceList.error.value }} <button class="text-button" type="button" @click="invoiceList.reload({ keepPage: true })">{{ t('Try again') }}</button></div>
-          <ListFooter v-if="invoiceList.items.value.length" :count="invoiceList.items.value.length" :total="invoiceList.total.value" :loading="invoiceList.loading.value" :error="invoiceList.error.value" @more="invoiceList.more()" />
-          <Pager v-if="invoiceList.total.value" :page="invoiceList.page.value" :per="invoiceList.per.value" :total="invoiceList.total.value" :loading="invoiceList.loading.value" :label="t('Invoice pages')" @go="invoiceList.goTo" @per="invoiceList.setPer" />
+          <ListFooter v-if="invoiceList.items.value.length" :count="invoiceList.items.value.length" :has-more="invoiceList.hasMore.value" :total="invoiceList.total.value" :loading="invoiceList.loading.value" :error="invoiceList.error.value" @more="invoiceList.more()" />
         </section>
       </template>
 
@@ -902,18 +1048,26 @@ async function currencyChanged() {
         </div>
         <section class="list-panel" :aria-label="t('Customers')" :aria-busy="customerList.loading.value">
           <p class="list-count">{{ plural(customerList.total.value, 'customer') }}</p>
-          <div v-if="customerList.items.value.length || (isDesktop && customerList.loading.value)" class="dtable desktop-only t-customers" :class="{ 'is-loading': customerList.loading.value }">
-            <div class="thead" aria-hidden="true"><span>{{ t('Customer') }}</span><span>{{ t('Phone') }}</span><span>{{ t('Notes') }}</span><span></span></div>
-            <template v-if="!customerList.loading.value || customerList.items.value.length">
-              <button v-for="c in customerList.items.value" :key="c.id" class="trow" type="button" :disabled="busy" @click="editCustomer(c)">
-                <span><b class="ell">{{ c.name }}</b><small v-if="c.code" class="row-code">{{ c.code }}</small></span>
-                <span><span class="sr-only">, </span><span :class="{ muted: !c.phone }">{{ c.phone || t('No phone') }}</span></span>
-                <span><span class="sr-only">, </span><span class="ell" :class="{ muted: !c.notes }">{{ c.notes || t('No notes') }}</span></span>
-                <span class="chev-cell" aria-hidden="true"><Icon name="arrow" :size="18" /></span>
-              </button>
-            </template>
-            <div v-else class="skeleton" aria-hidden="true"><div v-for="n in 6" :key="n" class="sk-row"><span class="sk w60"></span><span class="sk w30"></span></div></div>
-          </div>
+          <TableWrap v-if="customerList.items.value.length || (isDesktop && customerList.loading.value)">
+            <table class="dt t-customers" :class="{ 'is-loading': customerList.loading.value && customerList.items.value.length }" :aria-label="t('Customer list')">
+              <thead><tr>
+                <th scope="col" class="c-flex2"><span class="th-lbl">{{ t('Customer') }}</span></th>
+                <th scope="col" class="c-tel"><span class="th-lbl">{{ t('Phone') }}</span></th>
+                <th scope="col"><span class="th-lbl">{{ t('Notes') }}</span></th>
+                <th scope="col" class="c-act"><span class="sr-only">{{ t('Open details') }}</span></th>
+              </tr></thead>
+              <tbody v-if="customerList.items.value.length">
+                <tr v-for="c in customerList.items.value" :key="c.id">
+                  <td class="c-flex2"><button type="button" class="row-link" :disabled="busy" :aria-label="t('Open customer {name}', { name: c.name })" @click="editCustomer(c)"><span class="ell strong" :title="c.name">{{ c.name }}</span></button><span v-if="c.code" class="sub tnum" :title="c.code">{{ c.code }}</span></td>
+                  <td class="c-tel tnum"><span v-if="c.phone" class="ell" :title="c.phone">{{ c.phone }}</span><template v-else><span class="muted" aria-hidden="true">—</span><span class="sr-only">{{ t('No phone') }}</span></template></td>
+                  <td><span v-if="c.notes" class="ell muted-text" :title="c.notes">{{ c.notes }}</span><template v-else><span class="muted" aria-hidden="true">—</span><span class="sr-only">{{ t('No notes') }}</span></template></td>
+                  <td class="c-act" aria-hidden="true"><Icon name="arrow" :size="18" /></td>
+                </tr>
+              </tbody>
+              <tbody v-else><SkeletonRows :cols="['c-flex2', 'c-tel', '', 'c-act']" /></tbody>
+            </table>
+            <Pager v-if="customerList.total.value" :page="customerList.page.value" :per="customerList.per.value" :total="customerList.total.value" :loading="customerList.loading.value" :label="t('Customer pages')" @go="customerList.goTo" @per="customerList.setPer" />
+          </TableWrap>
           <div v-if="customerList.items.value.length" class="list mobile-list">
             <button v-for="c in customerList.items.value" :key="c.id" class="row-item with-chev" type="button" :disabled="busy" @click="editCustomer(c)">
               <span class="row"><span class="pname">{{ c.name }}</span></span>
@@ -922,9 +1076,8 @@ async function currencyChanged() {
             </button>
           </div>
           <div v-else-if="customerList.loading.value" class="skeleton mobile-only" aria-hidden="true"><div v-for="n in 3" :key="n" class="sk-row"><span class="sk w60"></span><span class="sk w30"></span></div></div>
-          <div v-if="!customerList.items.value.length && customerList.loaded.value && !customerList.loading.value" class="empty"><div class="empty-icon"><Icon name="customers" :size="34" /></div><h2>{{ customerList.extra.value.all ? t('No matching customers') : t('No customers yet') }}</h2><p>{{ customerList.extra.value.all ? t('Try another search.') : t('Add your first customer to start entering orders.') }}</p></div>
-          <ListFooter v-if="customerList.items.value.length" :count="customerList.items.value.length" :total="customerList.total.value" :loading="customerList.loading.value" :error="customerList.error.value" @more="customerList.more()" />
-          <Pager v-if="customerList.total.value" :page="customerList.page.value" :per="customerList.per.value" :total="customerList.total.value" :loading="customerList.loading.value" :label="t('Customer pages')" @go="customerList.goTo" @per="customerList.setPer" />
+          <div v-if="!customerList.items.value.length && customerList.loaded.value && !customerList.loading.value" class="empty"><div class="empty-icon"><Icon name="customers" :size="34" /></div><h2>{{ customerList.extra.value.all ? t('No matching customers') : t('No customers yet') }}</h2><p>{{ customerList.extra.value.all ? t('Try another search.') : t('Add your first customer to start entering orders.') }}</p><button v-if="search.trim()" class="secondary" type="button" :disabled="busy" @click="clearFilters">{{ t('Clear filters') }}</button></div>
+          <ListFooter v-if="customerList.items.value.length" :count="customerList.items.value.length" :has-more="customerList.hasMore.value" :total="customerList.total.value" :loading="customerList.loading.value" :error="customerList.error.value" @more="customerList.more()" />
         </section>
       </template>
 
@@ -951,20 +1104,32 @@ async function currencyChanged() {
           <div class="search-row"><SearchField v-model="search" :label="t('Search products')" :placeholder="t('Product name or SKU')" /></div>
         </div>
         <section class="list-panel" :aria-label="t('Products')" :aria-busy="productList.loading.value">
-          <div v-if="productList.items.value.length || (isDesktop && productList.loading.value)" class="dtable desktop-only t-products" :class="{ 'is-loading': productList.loading.value }">
-            <div class="thead" aria-hidden="true"><span>{{ t('Product') }}</span><span>{{ t('SKU') }}</span><span>{{ t('Unit') }}</span><span class="num">{{ t('Base price') }}</span><span class="num">{{ t('Stock') }}</span><span>{{ t('Status') }}</span></div>
-            <template v-if="!productList.loading.value || productList.items.value.length">
-              <button v-for="p in productList.items.value" :key="p.id" class="trow" type="button" :disabled="busy" @click="editProduct(p)">
-                <span><b class="ell">{{ p.name }}</b></span>
-                <span><span class="sr-only">, </span><span :class="{ muted: !p.sku }">{{ p.sku || t('No SKU') }}</span></span>
-                <span class="stacked"><span class="sr-only">, </span><span v-for="u in p.units" :key="u.unit">{{ u.unit }}</span></span>
-                <span class="num stacked"><span class="sr-only">, </span><span v-for="u in p.units" :key="u.unit">{{ money(u.price) }}</span></span>
-                <span class="num stacked"><span class="sr-only">, </span><span v-for="u in p.units" :key="u.unit" :class="{ muted: u.stock == null }">{{ u.stock == null ? t('Not tracked') : t('{n} in stock', { n: quantity(u.stock) }) }}</span></span>
-                <span><span class="sr-only">, </span><span class="badge" :class="p.active === false ? 'b-cancelled' : 'b-active'">{{ p.active === false ? t('Inactive') : t('Active') }}</span></span>
-              </button>
-            </template>
-            <div v-else class="skeleton" aria-hidden="true"><div v-for="n in 6" :key="n" class="sk-row"><span class="sk w60"></span><span class="sk w30"></span></div></div>
-          </div>
+          <TableWrap v-if="productList.items.value.length || (isDesktop && productList.loading.value)">
+            <table class="dt t-products" :class="{ 'is-loading': productList.loading.value && productList.items.value.length }" :aria-label="t('Product list')">
+              <thead><tr>
+                <th scope="col"><span class="th-lbl">{{ t('Product') }}</span></th>
+                <th scope="col" class="c-sku wide"><span class="th-lbl">{{ t('SKU') }}</span></th>
+                <th scope="col" class="c-unit wide"><span class="th-lbl">{{ t('Unit') }}</span></th>
+                <th scope="col" class="num c-money"><span class="th-lbl">{{ t('Base price') }}</span></th>
+                <th scope="col" class="num c-stock"><span class="th-lbl">{{ t('Stock') }}</span></th>
+                <th scope="col" class="c-status-s"><span class="th-lbl">{{ t('Status') }}</span></th>
+                <th scope="col" class="c-act"><span class="sr-only">{{ t('Open details') }}</span></th>
+              </tr></thead>
+              <tbody v-if="productList.items.value.length">
+                <tr v-for="p in productList.items.value" :key="p.id">
+                  <td><button type="button" class="row-link" :disabled="busy" :aria-label="t('Open product {name}', { name: p.name })" @click="editProduct(p)"><span class="ell strong" :title="p.name">{{ p.name }}</span></button><span class="sub not-wide" :title="productMeta(p)">{{ productMeta(p) }}</span></td>
+                  <td class="c-sku wide"><span v-if="p.sku" class="ell mono" :title="p.sku">{{ p.sku }}</span><template v-else><span class="muted" aria-hidden="true">—</span><span class="sr-only">{{ t('No SKU') }}</span></template></td>
+                  <td class="c-unit wide"><span class="ell" :title="unitNames(p)">{{ p.units?.[0]?.unit }}</span><span v-if="p.units?.length > 1" class="sub" :title="unitNames(p)">{{ t('+{n} more', { n: p.units.length - 1 }) }}</span></td>
+                  <td class="num c-money"><span class="money strong">{{ money(p.units?.[0]?.price) }}</span><span v-if="p.units?.length > 1" class="sub" :title="unitPrices(p)">{{ t('per {unit}', { unit: p.units[0].unit }) }}</span></td>
+                  <td class="num c-stock tnum"><StockText :stock="p.units?.[0]?.stock" /></td>
+                  <td class="c-status-s"><span class="badge" :class="p.active === false ? 'b-inactive' : 'b-active'">{{ p.active === false ? t('Inactive') : t('Active') }}</span></td>
+                  <td class="c-act" aria-hidden="true"><Icon name="arrow" :size="18" /></td>
+                </tr>
+              </tbody>
+              <tbody v-else><SkeletonRows :cols="['', 'wide', 'wide', 'num', 'num', 'c-status-s', 'c-act']" /></tbody>
+            </table>
+            <Pager v-if="productList.total.value" :page="productList.page.value" :per="productList.per.value" :total="productList.total.value" :loading="productList.loading.value" :label="t('Product pages')" @go="productList.goTo" @per="productList.setPer" />
+          </TableWrap>
           <div v-if="productList.items.value.length" class="list mobile-list">
             <button v-for="p in productList.items.value" :key="p.id" class="row-item" type="button" :disabled="busy" @click="editProduct(p)">
               <span class="row"><span class="pname">{{ p.name }}</span><span class="badge" :class="p.active === false ? 'b-cancelled' : 'b-active'">{{ p.active === false ? t('Inactive') : t('Active') }}</span></span>
@@ -973,9 +1138,8 @@ async function currencyChanged() {
             </button>
           </div>
           <div v-else-if="productList.loading.value" class="skeleton mobile-only" aria-hidden="true"><div v-for="n in 3" :key="n" class="sk-row"><span class="sk w60"></span><span class="sk w30"></span></div></div>
-          <div v-if="!productList.items.value.length && productList.loaded.value && !productList.loading.value" class="empty"><div class="empty-icon"><Icon name="products" :size="34" /></div><h2>{{ productChips[0].count || search ? t('No matching products') : t('No products yet') }}</h2><p>{{ productChips[0].count || search ? t('Try another search or filter.') : t('Add a product and set its first selling unit and price.') }}</p></div>
-          <ListFooter v-if="productList.items.value.length" :count="productList.items.value.length" :total="productList.total.value" :loading="productList.loading.value" :error="productList.error.value" @more="productList.more()" />
-          <Pager v-if="productList.total.value" :page="productList.page.value" :per="productList.per.value" :total="productList.total.value" :loading="productList.loading.value" :label="t('Product pages')" @go="productList.goTo" @per="productList.setPer" />
+          <div v-if="!productList.items.value.length && productList.loaded.value && !productList.loading.value" class="empty"><div class="empty-icon"><Icon name="products" :size="34" /></div><h2>{{ productChips[0].count || search ? t('No matching products') : t('No products yet') }}</h2><p>{{ productChips[0].count || search ? t('Try another search or filter.') : t('Add a product and set its first selling unit and price.') }}</p><button v-if="productFilter !== 'all' || search.trim()" class="secondary" type="button" :disabled="busy" @click="clearFilters">{{ t('Clear filters') }}</button></div>
+          <ListFooter v-if="productList.items.value.length" :count="productList.items.value.length" :has-more="productList.hasMore.value" :total="productList.total.value" :loading="productList.loading.value" :error="productList.error.value" @more="productList.more()" />
         </section>
       </template>
 
@@ -1023,24 +1187,34 @@ async function currencyChanged() {
           </form>
         </section>
         <section v-if="pricingCustomer && priceList.items.value.length" class="list-panel" :aria-label="t('Custom prices')">
-          <div class="dtable desktop-only t-prices">
-            <div class="thead" aria-hidden="true"><span>{{ t('Product') }}</span><span>{{ t('Unit') }}</span><span class="num">{{ t('Base price') }}</span><span class="num">{{ t('Customer price') }}</span><span class="num">{{ t('Actions') }}</span></div>
-            <div v-for="p in priceList.items.value" :key="p.productId + ':' + p.unit" class="trow static">
-              <span><b class="ell">{{ p.productName }}</b></span>
-              <span>{{ p.unit }}</span>
-              <span class="num muted">{{ p.basePrice == null ? '—' : money(p.basePrice) }}</span>
-              <span class="num"><b>{{ money(p.price) }}</b></span>
-              <span class="num"><span class="row-actions"><button class="chip small" :disabled="busy" type="button" :aria-label="t('Edit price for {product}, {unit}', { product: p.productName, unit: p.unit })" @click="editPrice(p)">{{ t('Edit') }}</button><button class="chip small danger-text" :disabled="busy" type="button" :aria-label="t('Remove price for {product}, {unit}', { product: p.productName, unit: p.unit })" @click="removePrice(p)">{{ t('Remove') }}</button></span></span>
-            </div>
-          </div>
+          <TableWrap>
+            <table class="dt t-prices" :class="{ 'is-loading': priceList.loading.value }" :aria-label="t('Custom prices')">
+              <thead><tr>
+                <th scope="col"><span class="th-lbl">{{ t('Product') }}</span></th>
+                <th scope="col" class="c-unit"><span class="th-lbl">{{ t('Unit') }}</span></th>
+                <th scope="col" class="num c-money"><span class="th-lbl">{{ t('Base price') }}</span></th>
+                <th scope="col" class="num c-money"><span class="th-lbl">{{ t('Customer price') }}</span></th>
+                <th scope="col" class="num c-actions"><span class="th-lbl">{{ t('Actions') }}</span></th>
+              </tr></thead>
+              <tbody>
+                <tr v-for="p in priceList.items.value" :key="p.productId + ':' + p.unit" class="static">
+                  <td><span class="ell strong" :title="p.productName">{{ p.productName }}</span></td>
+                  <td class="c-unit"><span class="ell" :title="p.unit">{{ p.unit }}</span></td>
+                  <td class="num c-money"><span v-if="p.basePrice == null" class="muted">—</span><span v-else class="money muted-text">{{ money(p.basePrice) }}</span></td>
+                  <td class="num c-money"><span class="money strong">{{ money(p.price) }}</span></td>
+                  <td class="num c-actions"><span class="row-actions"><button class="chip small" :disabled="busy" type="button" :aria-label="t('Edit price for {product}, {unit}', { product: p.productName, unit: p.unit })" @click="editPrice(p)">{{ t('Edit') }}</button><button class="chip small danger-text" :disabled="busy" type="button" :aria-label="t('Remove price for {product}, {unit}', { product: p.productName, unit: p.unit })" @click="removePrice(p)">{{ t('Remove') }}</button></span></td>
+                </tr>
+              </tbody>
+            </table>
+            <Pager :page="priceList.page.value" :per="priceList.per.value" :total="priceList.total.value" :loading="priceList.loading.value" :label="t('Price pages')" @go="priceList.goTo" @per="priceList.setPer" />
+          </TableWrap>
           <div class="list mobile-list">
             <div v-for="p in priceList.items.value" :key="p.productId + ':' + p.unit" class="row-item static">
               <span class="row"><span class="pname">{{ p.productName }}</span><span class="amt">{{ money(p.price) }}</span></span>
               <span class="row"><span class="meta">{{ t('per {unit}', { unit: p.unit }) }}</span><span class="row-actions"><button class="chip small" :disabled="busy" type="button" :aria-label="t('Edit price for {product}, {unit}', { product: p.productName, unit: p.unit })" @click="editPrice(p)">{{ t('Edit') }}</button><button class="chip small danger-text" :disabled="busy" type="button" :aria-label="t('Remove price for {product}, {unit}', { product: p.productName, unit: p.unit })" @click="removePrice(p)">{{ t('Remove') }}</button></span></span>
             </div>
           </div>
-          <ListFooter :count="priceList.items.value.length" :total="priceList.total.value" :loading="priceList.loading.value" :error="priceList.error.value" @more="priceList.more()" />
-          <Pager :page="priceList.page.value" :per="priceList.per.value" :total="priceList.total.value" :loading="priceList.loading.value" :label="t('Price pages')" @go="priceList.goTo" @per="priceList.setPer" />
+          <ListFooter :count="priceList.items.value.length" :has-more="priceList.hasMore.value" :total="priceList.total.value" :loading="priceList.loading.value" :error="priceList.error.value" @more="priceList.more()" />
         </section>
         <div v-else-if="!pricingDraft && !priceList.loading.value" class="empty"><div class="empty-icon"><Icon name="prices" :size="34" /></div><h2>{{ pricingCustomer ? t('No custom prices') : t('Select a customer') }}</h2><p>{{ pricingCustomer ? t('This customer currently uses base prices for all products.') : t('Choose the customer whose prices you want to view or edit.') }}</p></div>
       </template>

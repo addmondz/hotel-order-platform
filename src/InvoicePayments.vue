@@ -3,6 +3,7 @@ import { t } from './i18n'
 import { dateKey, day, money } from './format'
 import { moneyPlaces } from './settings'
 import MoneyInput from './ui/MoneyInput.vue'
+import TableWrap from './ui/TableWrap.vue'
 import { computed, onMounted, ref } from 'vue'
 import { api } from './api'
 import Icon from './Icon.vue'
@@ -135,16 +136,26 @@ async function save() {
       <button v-if="summary.balance > 0" type="button" class="primary block" :disabled="loading || cannotConfirm" @click="begin"><Icon name="wallet" /> {{ t('Record payment') }}</button>
 
       <h3>{{ t('Payment history') }}</h3>
-      <div v-if="summary.payments.length" class="dtable desktop-only t-payments">
-        <div class="thead" aria-hidden="true"><span>{{ t('Date received') }}</span><span>{{ t('Reference') }}</span><span>{{ t('Recorded by') }}</span><span class="num">{{ t('Amount') }}</span><span class="num">{{ t('Receipt') }}</span></div>
-        <div v-for="p in summary.payments" :key="p.id" class="trow static">
-          <span>{{ formatDay(p.paidOn) }}</span>
-          <span><span class="sr-only">, </span><span class="ell" :class="{ muted: !p.reference }">{{ p.reference || t('No reference') }}</span></span>
-          <span><span class="sr-only">, </span>{{ p.recordedBy || '—' }}</span>
-          <span class="num"><span class="sr-only">, </span><b>{{ money(p.amount) }}</b></span>
-          <span class="num"><a v-if="p.receiptUrl" class="text-button" :href="p.receiptUrl" target="_blank" rel="noopener noreferrer" :aria-label="t('View receipt for the {date} payment (opens in a new tab)', { date: formatDay(p.paidOn) })">{{ t('View receipt') }}</a><span v-else class="muted">{{ t('None') }}</span></span>
-        </div>
-      </div>
+      <TableWrap v-if="summary.payments.length">
+        <table class="dt t-payments" :aria-label="t('Payment history')">
+          <thead><tr>
+            <th scope="col" class="c-date2"><span class="th-lbl">{{ t('Date received') }}</span></th>
+            <th scope="col"><span class="th-lbl">{{ t('Reference') }}</span></th>
+            <th scope="col" class="c-by wide"><span class="th-lbl">{{ t('Recorded by') }}</span></th>
+            <th scope="col" class="num c-money"><span class="th-lbl">{{ t('Amount') }}</span></th>
+            <th scope="col" class="c-proof"><span class="th-lbl">{{ t('Receipt') }}</span></th>
+          </tr></thead>
+          <tbody>
+            <tr v-for="p in summary.payments" :key="p.id" class="static">
+              <td class="c-date2 tnum">{{ formatDay(p.paidOn) }}</td>
+              <td><span class="ell" :class="{ muted: !p.reference }" :title="p.reference || undefined">{{ p.reference || t('No reference') }}</span><span class="sub not-wide" :title="t('Recorded by {name}', { name: p.recordedBy || '—' })">{{ t('by {name}', { name: p.recordedBy || '—' }) }}</span></td>
+              <td class="c-by wide"><span class="ell muted-text" :title="p.recordedBy || undefined">{{ p.recordedBy || '—' }}</span></td>
+              <td class="num c-money"><span class="money strong">{{ money(p.amount) }}</span></td>
+              <td class="c-proof"><a v-if="p.receiptUrl" class="icon-btn" :href="p.receiptUrl" target="_blank" rel="noopener noreferrer" :aria-label="t('View receipt for the {date} payment (opens in a new tab)', { date: formatDay(p.paidOn) })" :title="t('View receipt')"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m21.4 11.6-9.2 9.2a6 6 0 0 1-8.5-8.5l9.2-9.2a4 4 0 0 1 5.7 5.7l-9.2 9.2a2 2 0 0 1-2.8-2.8l8.5-8.5" /></svg></a><span v-else class="muted">{{ t('None') }}</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </TableWrap>
       <div v-if="summary.payments.length" class="list payment-history mobile-list">
         <div v-for="p in summary.payments" :key="p.id" class="row-item static">
           <span class="row"><span class="pname">{{ formatDay(p.paidOn) }}</span><span class="amt">{{ money(p.amount) }}</span></span>

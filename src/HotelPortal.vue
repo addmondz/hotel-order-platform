@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import Icon from './Icon.vue'
 import BrandLogo from './BrandLogo.vue'
 import TransactionHistory from './TransactionHistory.vue'
@@ -8,6 +8,9 @@ import SettingsGroups from './ui/SettingsGroups.vue'
 import ShareOrder from './ui/ShareOrder.vue'
 import SearchField from './ui/SearchField.vue'
 import Pager from './ui/Pager.vue'
+import TableWrap from './ui/TableWrap.vue'
+import BalanceCell from './ui/BalanceCell.vue'
+import SkeletonRows from './ui/SkeletonRows.vue'
 import ListFooter from './ui/ListFooter.vue'
 import { useScrolled } from './ui/useScrolled'
 import { usePaged, isDesktop } from './ui/usePaged'
@@ -24,9 +27,12 @@ const ownerPaths = { catalogue: '/customer/catalog', cart: '/customer/cart', ord
 const route = () => window.location.pathname.replace(/\/+$/, '')
 const initialTab = () => route() === '/customer/transactions' ? 'account' : (Object.keys(ownerPaths).find(key => ownerPaths[key] === route()) || 'catalogue')
 const tab = ref(initialTab())
-function setTab(key) {
+// Tabs are paths; a tab the user picks gets its own history entry (push), so Back returns to the previous tab.
+function setTab(key, push = false) {
   tab.value = key
-  if (ownerPaths[key] !== route()) window.history.replaceState(window.history.state, '', ownerPaths[key])
+  if (ownerPaths[key] === route()) return
+  if (push) window.history.pushState(null, '', ownerPaths[key])
+  else window.history.replaceState(window.history.state, '', ownerPaths[key])
 }
 const details = ref(null)
 const hotel = ref(null)
@@ -46,12 +52,24 @@ const sellerName = computed(() => business.value.name || 'OrderDesk')
 const sellerAddress = computed(() => business.value.address)
 let listScroll = 0
 
+// The catalog search lives in ?q= (deep links, refresh, Back/Forward).
+let quietSearch = false
 const catalogList = usePaged(async ({ limit, offset }) => {
   const q = new URLSearchParams({ limit, offset })
   if (search.value.trim()) q.set('q', search.value.trim())
   const data = await api('/portal/catalog?' + q)
   if (data?.hotel) hotel.value = data.hotel
   return data
+}, {
+  filters: {
+    get: () => ({ q: search.value }),
+    set: values => {
+      if (!('q' in values)) return
+      quietSearch = true
+      search.value = String(values.q ?? '').slice(0, 100)
+      nextTick(() => { quietSearch = false })
+    },
+  },
 })
 const orderList = usePaged(({ limit, offset }) => api('/portal/orders?' + new URLSearchParams({ limit, offset })))
 const lists = { catalogue: catalogList, orders: orderList }
@@ -115,22 +133,27 @@ function startTab(key) {
   if (key === 'cart') return act(loadLookup)
 }
 onMounted(() => {
+  window.addEventListener('popstate', onPopState)
   if (route() === '/customer/transactions') setTab('account')
   if (tab.value !== 'catalogue' && !hotel.value) guard(loadLookup())
+  if (tab.value === 'orders' && orderParam()) return selectOrder(orderParam(), { fromHistory: true })
   return startTab(tab.value)
 })
 
 let searchTimer = 0
 watch(search, () => {
+  if (quietSearch) return
   clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => { if (tab.value === 'catalogue') guard(catalogList.reload()) }, 300)
+  searchTimer = setTimeout(() => { if (tab.value === 'catalogue') guard(catalogList.reload({ push: true })) }, 300)
 })
 
 function navigate(key) {
   if (controlsBusy.value) return
   const fromDetail = details.value && key === 'orders' && tab.value === 'orders' && orderList.loaded.value
+  // "Back to My orders" from an order that has its own history entry: step back through history.
+  if (fromDetail && window.history.state?.odDetail) { window.history.back(); return }
   for (const [k, list] of Object.entries(lists)) if (k !== key) list.leave()
-  setTab(key)
+  setTab(key, true)
   details.value = null
   error.value = ''
   notice.value = ''
@@ -142,17 +165,48 @@ function navigate(key) {
   window.scrollTo(0, 0)
   return startTab(key)
 }
-function selectOrder(id) {
+function selectOrder(id, { fromHistory = false } = {}) {
   return act(async () => {
     if (tab.value === 'orders' && !details.value) listScroll = window.scrollY
     else listScroll = 0
     const order = resource(await api('/portal/orders/' + encodeURIComponent(id)), 'order')
-    if (tab.value !== 'orders') { catalogList.leave(); setTab('orders'); orderList.clear() }
+    if (tab.value !== 'orders') { catalogList.leave(); setTab('orders', !fromHistory); orderList.clear() }
     else orderList.leave()
     details.value = order
+    if (!fromHistory) {
+      const url = ownerPaths.orders + '?order=' + order.id
+      if (window.history.state?.odDetail) window.history.replaceState({ odDetail: true }, '', url)
+      else window.history.pushState({ odDetail: true }, '', url)
+    }
     window.scrollTo(0, 0)
   })
 }
+// Back/Forward: the path picks the tab, ?order= opens that order, ?q= is the catalog search.
+const orderParam = () => { const v = new URLSearchParams(window.location.search).get('order') || ''; return /^\d{1,15}$/.test(v) ? v : '' }
+function onPopState() {
+  const key = initialTab()
+  const id = orderParam()
+  if (id && key === 'orders') {
+    if (String(details.value?.id) !== id) selectOrder(id, { fromHistory: true })
+    return
+  }
+  const fromDetail = !!details.value
+  for (const [k, list] of Object.entries(lists)) if (k !== key) list.leave()
+  const sameTab = key === tab.value
+  tab.value = key
+  details.value = null
+  error.value = ''
+  notice.value = ''
+  if (fromDetail && sameTab && key === 'orders' && orderList.loaded.value) {
+    orderList.resume()
+    requestAnimationFrame(() => window.scrollTo(0, listScroll))
+    return
+  }
+  if (!sameTab) window.scrollTo(0, 0)
+  if (key === 'catalogue') return guard(catalogList.start({ reset: true }))
+  return startTab(key)
+}
+onBeforeUnmount(() => window.removeEventListener('popstate', onPopState))
 const lineFor = (product, unit) => cart.value.find(l => l.productId === product.id && l.unit === unit.unit)
 function addItem(product, unit) {
   if (controlsBusy.value) return
@@ -240,7 +294,7 @@ function printOrder(paper) {
           <button v-if="details" class="back-link" type="button" :disabled="controlsBusy" @click="navigate('orders')"><Icon name="back" :size="18" /> {{ t('My orders') }}</button>
           <span v-if="details" class="badge" :class="'b-' + detailState">{{ stateLabel(detailState) }}</span>
           <h1>{{ title }}</h1>
-          <p v-if="details">{{ orderCode(details.id) }} · {{ date(details.createdAt) }}</p>
+          <p v-if="details">{{ orderCode(details.id) }} · {{ date(details.createdAt) }}<span v-if="details.revisedAt" class="revised-inline"> · {{ t('Revised {date}', { date: date(details.revisedAt) }) }}</span></p>
           <p v-else-if="tab === 'catalogue'">{{ t('Prices agreed for {hotel}.', { hotel: brandName }) }}</p>
           <p v-else-if="tab === 'cart'">{{ t('Review quantities, then submit your order.') }}</p>
           <p v-else-if="tab === 'orders'">{{ t('Your submitted orders and issued invoices.') }}</p>
@@ -263,25 +317,36 @@ function printOrder(paper) {
         <section class="list-panel" :aria-label="t('Products')" :aria-busy="catalogList.loading.value">
           <p v-if="catalogList.loaded.value" class="list-count">{{ plural(catalogList.total.value, 'product') }}</p>
           <div v-if="!catalogList.items.value.length && catalogList.loading.value" class="skeleton" aria-hidden="true"><div v-for="n in 3" :key="n" class="sk-row"><span class="sk w60"></span><span class="sk w30"></span></div></div>
-          <div v-if="catalogList.items.value.length" class="dtable desktop-only t-catalog" :class="{ 'is-loading': catalogList.loading.value }">
-            <div class="thead" aria-hidden="true"><span>{{ t('Product') }}</span><span>{{ t('SKU') }}</span><span>{{ t('Unit') }}</span><span class="num">{{ t('Price') }}</span><span class="num">{{ t('Quantity') }}</span></div>
-            <template v-for="product in catalogList.items.value" :key="product.id">
-              <div v-for="(unit, ui) in product.units" :key="unit.unit" class="trow static" :class="{ cont: ui > 0 }">
-                <span><b v-if="ui === 0" class="ell">{{ product.name }}</b><span v-else class="sr-only">{{ product.name }}</span></span>
-                <span><template v-if="ui === 0"><span :class="{ muted: !product.sku }">{{ product.sku || '—' }}</span></template></span>
-                <span>{{ unit.unit }}</span>
-                <span class="num"><b>{{ money(unit.price) }}</b></span>
-                <span class="num">
-                  <span v-if="lineFor(product, unit)" class="stepper" role="group" :aria-label="t('Quantity of {product} ({unit})', { product: product.name, unit: unit.unit })">
-                    <button type="button" :aria-label="t('Remove one {unit}', { unit: unit.unit })" :disabled="controlsBusy" @click="step(lineFor(product, unit), -1)"><Icon name="minus" :size="18" /></button>
-                    <span class="qv" aria-live="polite">{{ quantity(lineFor(product, unit).quantity) }}</span>
-                    <button type="button" :aria-label="t('Add one {unit}', { unit: unit.unit })" :disabled="controlsBusy" @click="step(lineFor(product, unit), 1)"><Icon name="plus" :size="18" /></button>
-                  </span>
-                  <button v-else type="button" class="secondary small add-btn" :aria-label="t('Add {product} ({unit})', { product: product.name, unit: unit.unit })" :disabled="controlsBusy" @click="addItem(product, unit)"><Icon name="plus" :size="18" /> {{ t('Add') }}</button>
-                </span>
-              </div>
-            </template>
-          </div>
+          <TableWrap v-if="catalogList.items.value.length">
+            <table class="dt t-catalog" :class="{ 'is-loading': catalogList.loading.value }" :aria-label="t('Product catalog')">
+              <thead><tr>
+                <th scope="col"><span class="th-lbl">{{ t('Product') }}</span></th>
+                <th scope="col" class="c-sku wide"><span class="th-lbl">{{ t('SKU') }}</span></th>
+                <th scope="col" class="c-unit wide"><span class="th-lbl">{{ t('Unit') }}</span></th>
+                <th scope="col" class="num c-money"><span class="th-lbl">{{ t('Price') }}</span></th>
+                <th scope="col" class="num c-qty"><span class="th-lbl">{{ t('Quantity') }}</span></th>
+              </tr></thead>
+              <tbody>
+                <template v-for="product in catalogList.items.value" :key="product.id">
+                  <tr v-for="(unit, ui) in product.units" :key="unit.unit" class="static">
+                    <td><span class="ell" :class="ui === 0 ? 'strong' : 'muted-text'" :title="product.name">{{ product.name }}</span><span class="sub not-wide" :title="[product.sku, unit.unit].filter(Boolean).join(' · ')">{{ [product.sku, unit.unit].filter(Boolean).join(' · ') }}</span></td>
+                    <td class="c-sku wide"><span v-if="product.sku" class="ell mono" :title="product.sku">{{ product.sku }}</span><span v-else class="muted">—</span></td>
+                    <td class="c-unit wide"><span class="ell" :title="unit.unit">{{ unit.unit }}</span></td>
+                    <td class="num c-money"><span class="money strong">{{ money(unit.price) }}</span></td>
+                    <td class="num c-qty">
+                      <span v-if="lineFor(product, unit)" class="stepper" role="group" :aria-label="t('Quantity of {product} ({unit})', { product: product.name, unit: unit.unit })">
+                        <button type="button" :aria-label="t('Remove one {unit}', { unit: unit.unit })" :disabled="controlsBusy" @click="step(lineFor(product, unit), -1)"><Icon name="minus" :size="18" /></button>
+                        <span class="qv" aria-live="polite">{{ quantity(lineFor(product, unit).quantity) }}</span>
+                        <button type="button" :aria-label="t('Add one {unit}', { unit: unit.unit })" :disabled="controlsBusy" @click="step(lineFor(product, unit), 1)"><Icon name="plus" :size="18" /></button>
+                      </span>
+                      <button v-else type="button" class="secondary small add-btn" :aria-label="t('Add {product} ({unit})', { product: product.name, unit: unit.unit })" :disabled="controlsBusy" @click="addItem(product, unit)"><Icon name="plus" :size="18" /> {{ t('Add') }}</button>
+                    </td>
+                  </tr>
+                </template>
+              </tbody>
+            </table>
+            <Pager v-if="catalogList.total.value" :page="catalogList.page.value" :per="catalogList.per.value" :total="catalogList.total.value" :loading="catalogList.loading.value" :label="t('Catalog pages')" @go="catalogList.goTo" @per="catalogList.setPer" />
+          </TableWrap>
           <div v-if="catalogList.items.value.length" class="list mobile-list">
             <article v-for="product in catalogList.items.value" :key="product.id" class="pcard">
               <div class="pname">{{ product.name }}</div>
@@ -297,10 +362,9 @@ function printOrder(paper) {
               </div>
             </article>
           </div>
-          <div v-else-if="catalogList.loaded.value && !catalogList.loading.value" class="empty"><div class="empty-icon"><Icon name="products" :size="34" /></div><h2>{{ search ? t('No matching products') : t('No products listed yet') }}</h2></div>
+          <div v-else-if="catalogList.loaded.value && !catalogList.loading.value" class="empty"><div class="empty-icon"><Icon name="products" :size="34" /></div><h2>{{ search ? t('No matching products') : t('No products listed yet') }}</h2><button v-if="search" type="button" class="secondary" @click="search = ''">{{ t('Clear filters') }}</button></div>
           <div v-else-if="catalogList.error.value" class="empty"><h2>{{ t('Catalog unavailable') }}</h2><button type="button" class="secondary" :disabled="controlsBusy" @click="guard(catalogList.reload({ keepPage: true }))">{{ t('Try again') }}</button></div>
-          <ListFooter v-if="catalogList.items.value.length" :count="catalogList.items.value.length" :total="catalogList.total.value" :loading="catalogList.loading.value" :error="catalogList.error.value" @more="catalogList.more()" />
-          <Pager v-if="catalogList.total.value" :page="catalogList.page.value" :per="catalogList.per.value" :total="catalogList.total.value" :loading="catalogList.loading.value" :label="t('Catalog pages')" @go="catalogList.goTo" @per="catalogList.setPer" />
+          <ListFooter v-if="catalogList.items.value.length" :count="catalogList.items.value.length" :has-more="catalogList.hasMore.value" :total="catalogList.total.value" :loading="catalogList.loading.value" :error="catalogList.error.value" @more="catalogList.more()" />
         </section>
         <button v-if="cart.length" class="cartbar" type="button" @click="navigate('cart')">
           <span class="sum">{{ plural(cartCount, 'item') }} · {{ money(estimate) }}</span>
@@ -342,29 +406,44 @@ function printOrder(paper) {
 
       <!-- My orders -->
       <section v-else-if="tab === 'orders' && !details" class="list-panel" :aria-label="t('My orders')" :aria-busy="orderList.loading.value">
-        <div v-if="!orderList.items.value.length && orderList.loading.value" class="skeleton" aria-hidden="true"><div v-for="n in 3" :key="n" class="sk-row"><span class="sk w60"></span><span class="sk w30"></span></div></div>
-        <div v-if="orderList.items.value.length" class="dtable desktop-only t-myorders" :class="{ 'is-loading': orderList.loading.value }">
-          <div class="thead" aria-hidden="true"><span>{{ t('Order #') }}</span><span>{{ t('Invoice #') }}</span><span>{{ t('Date') }}</span><span class="num">{{ t('Items') }}</span><span>{{ t('Status') }}</span><span class="num">{{ t('Balance due') }}</span><span class="num">{{ t('Total') }}</span></div>
-          <button v-for="order in orderList.items.value" :key="order.id" type="button" class="trow" :disabled="controlsBusy" @click="selectOrder(order.id)">
-            <span><b class="ono">{{ orderCode(order.id) }}</b></span>
-            <span><span class="sr-only">, </span><span :class="{ muted: !order.invoiceNumber }">{{ order.invoiceNumber || t('Not invoiced') }}</span></span>
-            <span><span class="sr-only">, </span>{{ date(order.createdAt) }}</span>
-            <span class="num"><span class="sr-only">, </span>{{ plural(order.items?.length || 0, 'item') }}</span>
-            <span><span class="sr-only">, </span><span class="badge" :class="'b-' + orderState(order)">{{ stateLabel(orderState(order)) }}</span></span>
-            <span class="num"><span class="sr-only">, </span><template v-if="orderState(order) === 'partial' || orderState(order) === 'invoiced'"><span class="due-text">{{ money(order.balance ?? order.total) }}</span><span class="sr-only"> {{ t('due') }}</span></template><span v-else-if="orderState(order) === 'paid' && Number(order.overpaid) > 0" class="credit-text">{{ t('Overpaid {amount}', { amount: money(order.overpaid) }) }}</span><span v-else-if="orderState(order) === 'paid'" class="muted">{{ t('Paid') }}</span><span v-else class="muted" aria-hidden="true">—</span></span>
-            <span class="num"><span class="sr-only">, </span><span class="sr-only">{{ t('total') }} </span><b>{{ money(order.total) }}</b></span>
-          </button>
-        </div>
+        <div v-if="!orderList.items.value.length && orderList.loading.value" class="skeleton mobile-only" aria-hidden="true"><div v-for="n in 3" :key="n" class="sk-row"><span class="sk w60"></span><span class="sk w30"></span></div></div>
+        <TableWrap v-if="orderList.items.value.length || (isDesktop && orderList.loading.value)">
+          <table class="dt t-myorders" :class="{ 'is-loading': orderList.loading.value && orderList.items.value.length }" :aria-label="t('My orders')">
+            <thead><tr>
+              <th scope="col" class="c-flex-no"><span class="th-lbl">{{ t('Order #') }}</span></th>
+              <th scope="col" class="c-inv wide"><span class="th-lbl">{{ t('Invoice #') }}</span></th>
+              <th scope="col" class="c-date"><span class="th-lbl">{{ t('Date') }}</span></th>
+              <th scope="col" class="num c-items"><span class="th-lbl">{{ t('Items') }}</span></th>
+              <th scope="col" class="c-status"><span class="th-lbl">{{ t('Status') }}</span></th>
+              <th scope="col" class="num c-money wide"><span class="th-lbl">{{ t('Balance due') }}</span></th>
+              <th scope="col" class="num c-money c-money-n"><span class="th-lbl">{{ t('Total') }}</span></th>
+              <th scope="col" class="c-act"><span class="sr-only">{{ t('Open details') }}</span></th>
+            </tr></thead>
+            <tbody v-if="orderList.items.value.length">
+              <tr v-for="order in orderList.items.value" :key="order.id">
+                <td class="c-flex-no"><button type="button" class="row-link ono" :disabled="controlsBusy" :aria-label="t('Open order {code}', { code: orderCode(order.id) })" @click="selectOrder(order.id)">{{ orderCode(order.id) }}</button><span class="sub not-wide tnum">{{ order.invoiceNumber || t('Not invoiced') }}</span></td>
+                <td class="c-inv wide tnum"><template v-if="order.invoiceNumber">{{ order.invoiceNumber }}</template><span v-else class="muted">{{ t('Not invoiced') }}</span></td>
+                <td class="c-date tnum">{{ date(order.createdAt) }}</td>
+                <td class="num c-items tnum">{{ plural(order.items?.length || 0, 'item') }}</td>
+                <td class="c-status"><span class="badge" :class="'b-' + orderState(order)">{{ stateLabel(orderState(order)) }}</span></td>
+                <td class="num c-money wide"><BalanceCell :order="order" /></td>
+                <td class="num c-money c-money-n"><span class="sr-only">{{ t('total') }} </span><span class="money strong">{{ money(order.total) }}</span><BalanceCell :order="order" as="sub" /></td>
+                <td class="c-act" aria-hidden="true"><Icon name="arrow" :size="18" /></td>
+              </tr>
+            </tbody>
+            <tbody v-else><SkeletonRows :cols="['c-flex-no', 'wide', 'c-date', 'num', 'c-status', 'num wide', 'num', 'c-act']" /></tbody>
+          </table>
+          <Pager v-if="orderList.total.value" :page="orderList.page.value" :per="orderList.per.value" :total="orderList.total.value" :loading="orderList.loading.value" :label="t('Order pages')" @go="orderList.goTo" @per="orderList.setPer" />
+        </TableWrap>
         <div v-if="orderList.items.value.length" class="list mobile-list">
           <button v-for="order in orderList.items.value" :key="order.id" type="button" class="row-item" :disabled="controlsBusy" @click="selectOrder(order.id)">
             <span class="row"><span class="ono">{{ orderCode(order.id) }}<small v-if="order.invoiceNumber"> · {{ order.invoiceNumber }}</small></span><span class="badge" :class="'b-' + orderState(order)">{{ stateLabel(orderState(order)) }}</span></span>
-            <span class="row"><span class="meta">{{ date(order.createdAt) }} · {{ plural(order.items?.length || 0, 'item') }}</span><span class="right-col"><span v-if="orderState(order) === 'partial' || orderState(order) === 'invoiced'" class="due">{{ t('{amount} due', { amount: money(order.balance ?? order.total) }) }}</span><span class="amt">{{ money(order.total) }}</span></span></span>
+            <span class="row"><span class="meta">{{ date(order.createdAt) }} · {{ plural(order.items?.length || 0, 'item') }}</span><span class="right-col"><span v-if="orderState(order) === 'partial' || orderState(order) === 'invoiced'" class="due">{{ t('{amount} due', { amount: money(order.balance ?? order.total) }) }}</span><span v-else-if="Number(order.overpaid) > 0" class="due credit-text">{{ t('Overpaid {amount}', { amount: money(order.overpaid) }) }}</span><span class="amt">{{ money(order.total) }}</span></span></span>
           </button>
         </div>
         <div v-else-if="orderList.loaded.value && !orderList.loading.value" class="empty"><div class="empty-icon"><Icon name="orders" :size="34" /></div><h2>{{ t('No orders yet') }}</h2><p>{{ t('Place an order from the catalog to see it here.') }}</p></div>
         <div v-if="orderList.error.value && !orderList.items.value.length" class="alert error inline-retry" role="alert">{{ orderList.error.value }} <button class="text-button" type="button" @click="guard(orderList.reload({ keepPage: true }))">{{ t('Try again') }}</button></div>
-        <ListFooter v-if="orderList.items.value.length" :count="orderList.items.value.length" :total="orderList.total.value" :loading="orderList.loading.value" :error="orderList.error.value" @more="orderList.more()" />
-        <Pager v-if="orderList.total.value" :page="orderList.page.value" :per="orderList.per.value" :total="orderList.total.value" :loading="orderList.loading.value" :label="t('Order pages')" @go="orderList.goTo" @per="orderList.setPer" />
+        <ListFooter v-if="orderList.items.value.length" :count="orderList.items.value.length" :has-more="orderList.hasMore.value" :total="orderList.total.value" :loading="orderList.loading.value" :error="orderList.error.value" @more="orderList.more()" />
       </section>
 
       <template v-else-if="details">
