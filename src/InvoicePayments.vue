@@ -2,9 +2,10 @@
 import { computed, onMounted, ref } from 'vue'
 import { api } from './api'
 import Icon from './Icon.vue'
+import Sheet from './ui/Sheet.vue'
 
 const props = defineProps({ orderId: { type: Number, required: true } })
-const emit = defineEmits(['sign-in-needed'])
+const emit = defineEmits(['sign-in-needed', 'changed'])
 const dateKey = new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', day: '2-digit', timeZone: 'Asia/Kuala_Lumpur' })
 const dateDisplay = new Intl.DateTimeFormat('en-MY', { dateStyle: 'medium', timeZone: 'Asia/Kuala_Lumpur' })
 const currency = new Intl.NumberFormat('en-MY', { style: 'currency', currency: 'MYR', currencyDisplay: 'narrowSymbol' })
@@ -94,6 +95,7 @@ async function save() {
     open.value = false
     receipt.value = null
     notice.value = 'Payment recorded.'
+    emit('changed')
   } catch (e) {
     if (e.status === 401) {
       emit('sign-in-needed')
@@ -115,46 +117,47 @@ async function save() {
   <section class="panel padded payment-panel no-print" aria-labelledby="payment-title">
     <header class="section-row payment-heading">
       <div><h2 id="payment-title">Payments</h2><p class="hint">Record money already received. This does not charge the hotel.</p></div>
-      <button v-if="summary?.balance > 0 && !open" type="button" class="secondary" :disabled="loading || cannotConfirm" @click="begin"><Icon name="plus" /> Record payment</button>
     </header>
     <div v-if="loadError" class="alert error" role="alert">{{ loadError }} <button class="text-button" type="button" :disabled="loading || saving" @click="load">Reload payments</button></div>
     <p v-if="loading && !summary" class="hint" role="status">Loading payments…</p>
     <div v-if="notice" class="alert success" role="status">{{ notice }}</div>
+    <div v-if="formError && !open" class="alert error" role="alert">{{ formError }}</div>
 
     <template v-if="summary">
+      <div v-if="summary.balance > 0" class="balance">
+        <div><div class="k">Balance due</div><div class="v">{{ money(summary.balance) }}</div></div>
+        <div class="s">{{ money(summary.paidTotal) }} received</div>
+      </div>
       <dl class="payment-totals">
-        <div><dt>Status</dt><dd><span class="status" :class="summary.status === 'paid' ? 'invoiced' : 'open'">{{ labels[summary.status] }}</span></dd></div>
+        <div><dt>Status</dt><dd><span class="badge" :class="summary.status === 'paid' ? 'b-paid' : summary.status === 'partially_paid' ? 'b-partial' : 'b-invoiced'">{{ labels[summary.status] }}</span></dd></div>
         <div><dt>Received</dt><dd>{{ money(summary.paidTotal) }}</dd></div>
         <div><dt>Balance due</dt><dd>{{ money(summary.balance) }}</dd></div>
       </dl>
-
-      <form v-if="open" class="stack payment-form" @submit.prevent="save">
-        <h3>Record a received payment</h3>
-        <div v-if="formError" class="alert error" role="alert">{{ formError }}</div>
-        <div class="payment-fields">
-          <label>Amount (RM) <input v-model="amount" type="number" required min="0.01" step="0.01" :max="summary.balance" inputmode="decimal" :disabled="saving" /></label>
-          <label>Date received <input v-model="paidOn" type="date" required :max="today()" :disabled="saving" /></label>
-          <label>Bank reference (optional) <input v-model="reference" maxlength="120" placeholder="e.g. transfer reference" :disabled="saving" /></label>
-          <label>Receipt image (optional) <input type="file" accept="image/jpeg,image/png,image/webp" :disabled="saving" @change="setReceipt" /><small class="hint">JPEG, PNG or WebP, up to 5 MB.</small></label>
-        </div>
-        <div class="actions">
-          <button class="secondary" type="button" :disabled="saving" @click="hideForm">Close</button>
-          <button class="primary" type="submit" :disabled="saving || loading || cannotConfirm || !(summary.balance > 0)">{{ saving ? 'Recording…' : 'Save payment' }}</button>
-        </div>
-      </form>
+      <button v-if="summary.balance > 0" type="button" class="primary block" :disabled="loading || cannotConfirm" @click="begin"><Icon name="wallet" /> Record payment</button>
 
       <h3>Payment history</h3>
-      <div v-if="summary.payments.length" class="table-wrap">
-        <table class="payment-history">
-          <thead><tr><th>Date received</th><th>Reference</th><th>Recorded by</th><th class="right">Amount</th><th>Receipt</th></tr></thead>
-          <tbody><tr v-for="p in summary.payments" :key="p.id">
-            <td>{{ formatDay(p.paidOn) }}</td><td>{{ p.reference || '—' }}</td><td>{{ p.recordedBy || '—' }}</td>
-            <td class="right">{{ money(p.amount) }}</td>
-            <td><a v-if="p.receiptUrl" class="text-button" :href="p.receiptUrl" target="_blank" rel="noopener noreferrer" :aria-label="'View receipt for ' + formatDay(p.paidOn) + ' payment (opens in a new tab)'">View receipt</a><span v-else>—</span></td>
-          </tr></tbody>
-        </table>
+      <div v-if="summary.payments.length" class="list payment-history">
+        <div v-for="p in summary.payments" :key="p.id" class="row-item static">
+          <span class="row"><span class="pname">{{ formatDay(p.paidOn) }}</span><span class="amt">{{ money(p.amount) }}</span></span>
+          <span class="row"><span class="meta">{{ p.reference || 'No reference' }} · {{ p.recordedBy || '—' }}</span>
+            <a v-if="p.receiptUrl" class="text-button" :href="p.receiptUrl" target="_blank" rel="noopener noreferrer" :aria-label="'View receipt for ' + formatDay(p.paidOn) + ' payment (opens in a new tab)'">Receipt</a></span>
+        </div>
       </div>
       <p v-else class="hint">No payments recorded.</p>
     </template>
+
+    <Sheet :open="open" title="Record payment" :busy="saving" @close="hideForm">
+      <form id="payment-form" class="sheet-form" @submit.prevent="save">
+        <div v-if="formError" class="alert error" role="alert">{{ formError }}</div>
+        <p v-if="summary" class="hint">Balance due {{ money(summary.balance) }}</p>
+        <label>Amount (RM) <input v-model="amount" type="number" required min="0.01" step="0.01" :max="summary?.balance" inputmode="decimal" :disabled="saving" /></label>
+        <label>Date received <input v-model="paidOn" type="date" required :max="today()" :disabled="saving" /></label>
+        <label>Bank reference (optional) <input v-model="reference" maxlength="120" placeholder="e.g. transfer reference" :disabled="saving" /></label>
+        <label>Receipt image (optional) <input type="file" accept="image/jpeg,image/png,image/webp" :disabled="saving" @change="setReceipt" /><small class="hint">JPEG, PNG or WebP, up to 5 MB.</small></label>
+      </form>
+      <template #footer>
+        <button class="primary block" form="payment-form" type="submit" :disabled="saving || loading || cannotConfirm || !(summary?.balance > 0)">{{ saving ? 'Recording…' : 'Save payment' }}</button>
+      </template>
+    </Sheet>
   </section>
 </template>
