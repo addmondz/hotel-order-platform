@@ -45,32 +45,13 @@ class SettingsController extends Controller
     }
 
     /**
-     * Switch the business currency. Amounts keep their nominal value (no exchange
-     * rate): RM 125.50 becomes Rp 126 and Rp 125.000 becomes RM 125,000.00.
-     * Line totals, order totals and balances are recalculated so they stay consistent.
+     * Switch the business currency. Display-only: amounts are stored in hundredths
+     * of the major unit for both currencies, so nothing is rescaled or rounded.
+     * Rp 125.000 shows as RM 125,000.00 and RM 10.50 as Rp 10,50.
      */
     private function changeCurrency(string $to): void
     {
-        DB::transaction(function () use ($to) {
-            $from = DB::table('settings')->where('key', 'currency')->lockForUpdate()->value('value') ?? Money::DEFAULT_CURRENCY;
-            if (! array_key_exists($from, Money::CURRENCIES)) {
-                $from = Money::DEFAULT_CURRENCY;
-            }
-            if ($from !== $to) {
-                $shift = Money::places($to) - Money::places($from);
-                $scale = 10 ** abs($shift);
-                // Integer division in both MySQL (DIV) and SQLite (integer /).
-                $div = DB::connection()->getDriverName() === 'mysql' ? ' DIV ' : ' / ';
-                $expr = fn (string $column) => $shift > 0 ? "$column * $scale" : "($column + ".intdiv($scale, 2).")$div$scale";
-                foreach (['product_units' => 'price', 'customer_prices' => 'price', 'order_items' => 'unit_price', 'invoice_payments' => 'amount'] as $table => $column) {
-                    DB::table($table)->update([$column => DB::raw($expr($column))]);
-                }
-                // Recalculate line and order totals from the rescaled prices.
-                DB::table('order_items')->update(['line_total' => DB::raw("(quantity * unit_price + 500){$div}1000")]);
-                DB::table('orders')->update(['total' => DB::raw('COALESCE((SELECT SUM(order_items.line_total) FROM order_items WHERE order_items.order_id = orders.id), 0)')]);
-            }
-            DB::table('settings')->updateOrInsert(['key' => 'currency'], ['value' => $to]);
-        });
+        DB::table('settings')->updateOrInsert(['key' => 'currency'], ['value' => $to]);
         Money::forget();
     }
 }
