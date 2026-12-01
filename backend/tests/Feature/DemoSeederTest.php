@@ -99,7 +99,7 @@ class DemoSeederTest extends TestCase
         $invoiced = DB::table('orders')->where('status', 'invoiced')->first();
         $saved = $this->getJson('/api/orders/'.$invoiced->id)->assertOk()->json();
         $this->assertIsInt($saved['total']);
-        $this->putJson('/api/orders/'.$invoiced->id, ['customerId' => $saved['customerId'], 'items' => $saved['items']])->assertOk();
+        $this->putOrder('/api/orders/'.$invoiced->id, ['customerId' => $saved['customerId'], 'items' => $saved['items']])->assertOk();
         $cancelled = DB::table('orders')->where('status', 'cancelled')->first();
         $this->postJson('/api/orders/'.$cancelled->id.'/invoice', ['revision' => $cancelled->revision])->assertConflict();
     }

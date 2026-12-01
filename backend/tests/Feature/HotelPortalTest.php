@@ -41,7 +41,7 @@ class HotelPortalTest extends TestCase
             ->assertOk()
             ->assertExactJson([
                 'hotel' => ['id' => $first, 'name' => 'First Hotel'],
-                'products' => [['id' => $product, 'name' => 'Rice', 'sku' => 'RICE', 'units' => [['unit' => 'kg', 'price' => 9]]]],
+                'products' => [['id' => $product, 'name' => 'Rice', 'sku' => 'RICE', 'legacySku' => null, 'units' => [['unit' => 'kg', 'price' => 9]]]],
             ]);
         $result = $this->postJson('/api/portal/orders', [
             'customerId' => $second, 'status' => 'invoiced', 'source' => 'staff', 'notes' => 'Deliver to service entrance',
@@ -58,10 +58,10 @@ class HotelPortalTest extends TestCase
 
         $this->actingAs($staff);
         $this->getJson('/api/orders')->assertOk()->assertJsonPath('0.source', 'portal');
-        $this->putJson("/api/orders/{$id}", [
+        $this->putOrder("/api/orders/{$id}", [
             'customerId' => $second, 'items' => [['productId' => $product, 'unit' => 'kg', 'quantity' => 2]],
         ])->assertConflict();
-        $this->putJson("/api/orders/{$id}", [
+        $this->putOrder("/api/orders/{$id}", [
             'customerId' => $first, 'notes' => 'Internal picking note', 'items' => [['productId' => $product, 'unit' => 'kg', 'quantity' => 2]],
         ])->assertOk();
         $this->post("/api/orders/{$id}/invoice", [], ['Accept' => 'application/json'])->assertOk();

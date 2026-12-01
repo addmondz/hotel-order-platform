@@ -5,6 +5,7 @@ namespace Tests;
 use Illuminate\Foundation\Testing\TestCase as BaseTestCase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Testing\TestResponse;
 
 abstract class TestCase extends BaseTestCase
 {
@@ -21,5 +22,16 @@ abstract class TestCase extends BaseTestCase
         if ($this->currency !== null && Schema::hasTable('settings')) {
             DB::table('settings')->updateOrInsert(['key' => 'currency'], ['value' => $this->currency]);
         }
+    }
+
+    /** PUT an order edit with the order's current revision, as the app does (the API requires it). */
+    protected function putOrder(string $uri, array $data): TestResponse
+    {
+        if (! array_key_exists('revision', $data)) {
+            $id = (int) basename((string) parse_url($uri, PHP_URL_PATH));
+            $data['revision'] = (int) DB::table('orders')->where('id', $id)->value('revision');
+        }
+
+        return $this->putJson($uri, $data);
     }
 }
