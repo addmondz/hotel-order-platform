@@ -13,14 +13,16 @@
 @font-face { font-family: "OD Plex Mono"; font-style: italic; font-weight: 400; font-display: block; src: url("@fontsource/ibm-plex-mono/files/ibm-plex-mono-latin-ext-400-italic.woff2") format("woff2"); unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF; }
 
 @page a4   { size: 210mm 297mm; margin: 12mm; }
-@page half { size: 8.5in 5.5in; margin: 6mm 7.95mm; }
-@page cf   { size: 9.5in 5.5in; margin: 6mm 20.65mm; }
+@page half { size: 8.5in 5.5in; margin: 4.85mm 6.95mm; }
+@page cf   { size: 9.5in 5.5in; margin: 4.85mm 8.15mm; }
 
+/* Rows at 6 lines per inch (12pt), the dot-matrix pitch of the SKT reference:
+   21 lines plus header and totals fit on one 5.5 in sheet (R6-M3). */
 #print-root {
-  --n-rule: 0.75pt solid #000; --n-rule-strong: 0.75pt solid #000; --n-lh: 1.3;
+  --n-rule: 0.75pt solid #000; --n-line: 12pt; --n-lh: calc(12 / 9);
   color: #000; background: #fff; color-scheme: light;
   font-family: "OD Plex Mono", "IBM Plex Mono", "Courier Prime", "Courier New", ui-monospace, monospace;
-  font-size: 9pt; line-height: var(--n-lh); font-weight: 400; letter-spacing: 0; text-align: left;
+  font-size: 9pt; line-height: var(--n-line); font-weight: 400; letter-spacing: 0; text-align: left;
   font-variant-numeric: tabular-nums lining-nums; -webkit-print-color-adjust: exact; print-color-adjust: exact;
 }
 #print-root *, #print-root *::before, #print-root *::after { box-sizing: border-box; }
@@ -36,60 +38,65 @@
 
 #print-root .n-sheet { display: flex; flex-direction: column; overflow: hidden; position: relative; background: #fff; }
 html[data-paper="a4"]   #print-root .n-sheet { page: a4;   width: 186mm; height: 272.5mm; }
-html[data-paper="half"] #print-root .n-sheet { page: half; width: 200mm; height: 127.2mm; }
-html[data-paper="cf"]   #print-root .n-sheet { page: cf;   width: 200mm; height: 127.2mm; }
+html[data-paper="half"] #print-root .n-sheet { page: half; width: 202mm; height: 130mm; }
+html[data-paper="cf"]   #print-root .n-sheet { page: cf;   width: 225mm; height: 130mm; }
 
-/* Header (SKT dot-matrix reference): seller, phone, No.Faktur, Tanggal | Pelanggan | NOTA, Hal : 01. No rules, no box. */
-#print-root .n-head { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.15fr) auto; align-items: start; gap: 0 3ch; padding-bottom: 1.6mm; }
+/* Header (SKT reference): seller, indented phone, No.Faktur, Tanggal | Pelanggan | NOTA, Hal : 01.
+   Values in normal weight, no colons after the labels, no rules, no box. */
+#print-root .n-head { display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.15fr) auto; align-items: start; gap: 0 3ch; padding-bottom: .6mm; }
 #print-root .n-seller, #print-root .n-cust { min-width: 0; }
 #print-root .n-seller > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#print-root .n-seller .n-co { font-weight: 700; font-size: 13pt; line-height: 1.25; text-transform: uppercase; letter-spacing: .02em; }
-#print-root .n-meta { margin: .8mm 0 0; display: grid; grid-template-columns: auto auto 1fr; column-gap: .4ch; white-space: nowrap; }
-#print-root .n-meta dt { font-weight: 400; }
-#print-root .n-meta dd { margin: 0; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-#print-root .n-rev { display: inline-block; margin-left: 1ch; padding: 0 .5ch; border: .75pt solid #000; font-weight: 700; font-size: 7pt; letter-spacing: .08em; line-height: 1.3; vertical-align: 1px; }
-#print-root .n-cust { padding-top: .4mm; }
+#print-root .n-seller .n-co { font-weight: 600; font-size: 10.5pt; line-height: var(--n-line); text-transform: uppercase; }
+#print-root .n-seller .n-tel { padding-left: 2ch; }
+#print-root .n-meta { margin: calc(var(--n-line) * .5) 0 0; display: grid; grid-template-columns: auto 1fr; column-gap: 2ch; white-space: nowrap; }
+#print-root .n-meta dt, #print-root .n-meta dd { font-weight: 400; }
+#print-root .n-meta dd { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#print-root .n-rev { display: inline-block; margin-left: 1ch; padding: 0 .5ch; border: .75pt solid #000; font-weight: 600; font-size: 7pt; letter-spacing: .06em; line-height: 1.2; vertical-align: 1px; }
+#print-root .n-cust { padding-top: calc(var(--n-line) * .75); }
 #print-root .n-cust > div { overflow: hidden; }
-#print-root .n-cust .n-nm { font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
-#print-root .n-cust .n-addr { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; max-height: calc(2 * var(--n-lh) * 1em); overflow-wrap: anywhere; }
-#print-root .n-doc { text-align: left; white-space: nowrap; }
-#print-root .n-title { margin: 0; font-weight: 700; font-size: 15pt; line-height: 1.2; letter-spacing: .12em; }
-#print-root .n-page { margin: .6mm 0 0; }
+#print-root .n-cust .n-nm { font-weight: 400; white-space: nowrap; text-overflow: ellipsis; }
+#print-root .n-cust .n-addr { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; max-height: calc(2 * var(--n-line)); overflow-wrap: anywhere; }
+#print-root .n-doc { text-align: right; white-space: nowrap; }
+#print-root .n-title { margin: 0; font-weight: 400; font-size: 10.5pt; line-height: var(--n-line); letter-spacing: .04em; }
+#print-root .n-page { margin: 0; }
 
-/* Items: a solid rule above and under the column header and under the last item. */
+/* Items: a solid rule above and under the column header; none under the last item. */
 #print-root .n-body { flex: 1 1 auto; min-height: 0; overflow: hidden; }
 #print-root table.n-items { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 0; }
 #print-root table.n-items thead { display: table-header-group; }
-#print-root table.n-items th { font-weight: 600; text-align: left; padding: .9mm .5ch; border-top: var(--n-rule); border-bottom: var(--n-rule); white-space: nowrap; overflow: hidden; }
+#print-root table.n-items th { font-weight: 400; text-align: left; padding: .35mm .5ch; border-top: var(--n-rule); border-bottom: var(--n-rule); white-space: nowrap; overflow: hidden; }
 #print-root table.n-items th.n-qh { text-align: center; }
-#print-root table.n-items td { padding: .5mm .5ch; vertical-align: top; border: 0; }
+#print-root table.n-items td { padding: 0 .5ch; vertical-align: top; border: 0; line-height: var(--n-line); }
+#print-root table.n-items tbody tr:first-child td { padding-top: .35mm; }
 #print-root table.n-items tr { break-inside: avoid; page-break-inside: avoid; }
-#print-root table.n-items tbody tr:last-child td { border-bottom: var(--n-rule); padding-bottom: .9mm; }
 #print-root .n-r { text-align: right !important; }
 #print-root .n-num { white-space: nowrap; overflow: hidden; text-align: right; }
-#print-root .n-no { white-space: nowrap; }
-#print-root .n-code, #print-root .n-unit { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#print-root .n-nama { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; max-height: calc(2 * var(--n-lh) * 1em); overflow-wrap: anywhere; }
+#print-root .n-no { white-space: nowrap; text-align: right; padding-right: 1ch !important; }
+#print-root table.n-items th:first-child { text-align: left; }
+/* Codes and units wrap rather than being cut (columns are sized to the longest value up to a cap). */
+#print-root .n-code, #print-root .n-unit { white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
+#print-root .n-nama { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; max-height: calc(2 * var(--n-line)); overflow-wrap: anywhere; }
 #print-root .n-num.n-squeeze { font-size: 7.5pt; letter-spacing: -.03em; }
-#print-root col.n-c-no { width: 5ch; } #print-root col.n-c-code { width: 10ch; } #print-root col.n-c-qty { width: 10ch; }
-#print-root col.n-c-unit { width: 11ch; } #print-root col.n-c-price { width: 13ch; } #print-root col.n-c-total { width: 15ch; }
+/* Fallback widths; renderNota sets each column from the invoice's longest value. */
+#print-root col.n-c-no { width: 4ch; } #print-root col.n-c-code { width: 7ch; } #print-root col.n-c-qty { width: 7ch; }
+#print-root col.n-c-unit { width: 9ch; } #print-root col.n-c-price { width: 10ch; } #print-root col.n-c-total { width: 11ch; }
 
-/* Non-final pages */
-#print-root .n-cont { display: flex; justify-content: space-between; align-items: baseline; gap: 2ch; padding: 1mm 0 0; }
+/* Non-final pages: one rule, then "Bersambung" and the page subtotal. */
+#print-root .n-cont { display: flex; justify-content: space-between; align-items: baseline; gap: 2ch; padding: .6mm 0 0; border-top: var(--n-rule); }
 #print-root .n-cont .n-sub { display: flex; gap: 2ch; white-space: nowrap; }
-#print-root .n-cont .n-sub b { font-weight: 700; }
 #print-root .n-cont .n-more { font-style: italic; white-space: nowrap; }
+#print-root .n-cont .n-sub b { font-weight: 400; }
 
-/* Last page: captions + Total Nota, then signature brackets + "Dicetak Oleh". */
-#print-root .n-final { padding-top: 1.2mm; }
+/* Last page: one rule, captions + Total Nota, a blank line, then signature brackets + "Dicetak Oleh". */
+#print-root .n-final { padding-top: .6mm; border-top: var(--n-rule); }
 #print-root .n-frow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 3ch; align-items: baseline; }
-#print-root .n-frow2 { margin-top: 10mm; align-items: end; }
+#print-root .n-frow2 { margin-top: var(--n-line); align-items: end; }
 html[data-paper="a4"] #print-root .n-frow2 { margin-top: 15mm; }
-#print-root .n-sigs { display: grid; grid-template-columns: repeat(3, minmax(0, 18ch)); gap: 0 1ch; }
+#print-root .n-sigs { display: grid; grid-template-columns: repeat(3, minmax(0, 18ch)); gap: 0 1ch; padding-left: 2ch; }
 #print-root .n-sigs > div { white-space: nowrap; overflow: hidden; }
-#print-root .n-total { display: flex; gap: 3ch; justify-content: flex-end; align-items: baseline; white-space: nowrap; font-weight: 700; }
-#print-root .n-total b { font-size: 11pt; min-width: 13ch; }
-#print-root .n-total b.n-squeeze { font-size: 9pt; }
+#print-root .n-total { display: flex; gap: 6ch; justify-content: flex-end; align-items: baseline; white-space: nowrap; font-weight: 400; }
+#print-root .n-total b { font-weight: 400; min-width: 10ch; }
+#print-root .n-total b.n-squeeze { font-size: 7.5pt; }
 #print-root .n-who { font-style: italic; font-size: 8pt; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
 
 @media print {

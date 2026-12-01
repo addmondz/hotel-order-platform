@@ -2,12 +2,13 @@ import './nota.css'
 import { ref } from 'vue'
 import { locale } from '../i18n'
 import { business, currency, timeZone, timeZoneLabel } from '../settings'
-import { notaFormat, PAGE_RULES, PAPERS, renderNota } from './nota'
+import { DEFAULT_PAPER, notaFormat, PAGE_RULES, PAPERS, renderNota } from './nota'
 
-// Paper choice (PRINT-SPEC §2.4), remembered on this browser.
+// Paper choice (PRINT-SPEC §2.4), remembered on this browser. Continuous form is the
+// default (SKT prints on CF); A4 and half page stay in the menu.
 const STORE = 'orderdesk.printPaper'
 const stored = (() => { try { return localStorage.getItem(STORE) } catch { return null } })()
-export const printPaper = ref(PAPERS.includes(stored) ? stored : 'a4')
+export const printPaper = ref(PAPERS.includes(stored) ? stored : DEFAULT_PAPER)
 export function setPrintPaper(paper) {
   if (!PAPERS.includes(paper)) return
   printPaper.value = paper
@@ -80,7 +81,7 @@ export function setActiveNota(getSource) {
 
 /** Print an invoice. source: { doc: order payload with items and payments, printedBy } */
 export async function printNota(source, paper = printPaper.value) {
-  if (!PAPERS.includes(paper)) paper = 'a4'
+  if (!PAPERS.includes(paper)) paper = DEFAULT_PAPER
   await loadNotaFonts()
   render(source, paper)
   window.print()

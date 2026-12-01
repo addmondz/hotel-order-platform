@@ -1,7 +1,7 @@
 <script setup>
 import { ref } from 'vue'
 import { api } from '../api'
-import { dateTime, money, quantity } from '../format'
+import { dateTime, day, money, quantity } from '../format'
 import { t } from '../i18n'
 
 // Change history for one order: who did what and when, and for edits the
@@ -11,7 +11,7 @@ const emit = defineEmits(['sign-in-needed'])
 const rows = ref(null)
 const loading = ref(false)
 const error = ref('')
-const actions = { created: 'Created', edited: 'Edited', invoiced: 'Invoice issued', cancelled: 'Cancelled' }
+const actions = { created: 'Created', edited: 'Edited', invoiced: 'Invoice issued', cancelled: 'Cancelled', voided: 'Invoice voided', payment_recorded: 'Payment recorded', payment_voided: 'Payment voided' }
 
 async function load() {
   if (loading.value || rows.value) return
@@ -49,6 +49,17 @@ function describe(changes) {
   if (changes.total) out.push({ label: t('Total'), before: money(changes.total.before), after: money(changes.total.after) })
   return out
 }
+// Payment and void entries: one line of facts (amount, date, reference, reason).
+function facts(row) {
+  const c = row.changes
+  if (!c || !['payment_recorded', 'payment_voided', 'voided'].includes(row.action)) return []
+  const out = []
+  if (c.amount !== undefined) out.push({ label: t('Amount'), value: money(c.amount) })
+  if (c.paidOn) out.push({ label: t('Date received'), value: day(c.paidOn) })
+  if (c.reference) out.push({ label: t('Reference'), value: c.reference })
+  if (c.reason) out.push({ label: t('Reason'), value: c.reason })
+  return out
+}
 </script>
 
 <template>
@@ -59,8 +70,11 @@ function describe(changes) {
     <ol v-else-if="rows" class="history-list">
       <li v-for="(row, i) in rows" :key="i">
         <p class="history-head"><strong>{{ t(actions[row.action] || row.action) }}</strong> · {{ row.username }} · <time :datetime="row.happenedAt">{{ dateTime(row.happenedAt) }}</time>
-          <span v-if="row.changes?.invoiceNumber" class="muted"> · {{ t('after invoice {number}', { number: row.changes.invoiceNumber }) }}</span></p>
-        <dl v-if="describe(row.changes).length" class="history-changes">
+          <span v-if="row.changes?.invoiceNumber && row.action === 'edited'" class="muted"> · {{ t('after invoice {number}', { number: row.changes.invoiceNumber }) }}</span></p>
+        <dl v-if="facts(row).length" class="history-changes">
+          <div v-for="(f, j) in facts(row)" :key="j"><dt>{{ f.label }}</dt><dd>{{ f.value }}</dd></div>
+        </dl>
+        <dl v-else-if="describe(row.changes).length" class="history-changes">
           <div v-for="(c, j) in describe(row.changes)" :key="j"><dt>{{ c.label }}</dt><dd><span class="before">{{ c.before }}</span> <span aria-hidden="true">→</span><span class="sr-only">{{ t('to') }}</span> <span class="after">{{ c.after }}</span></dd></div>
         </dl>
         <p v-else-if="row.action === 'edited'" class="hint">{{ t('Saved without changes.') }}</p>

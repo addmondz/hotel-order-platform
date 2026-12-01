@@ -1,16 +1,21 @@
 // Printed invoice (NOTA) renderer and paginator. Builds one .n-sheet per paper
 // page inside #print-root, measuring real row heights so every page gets the
 // header (seller, customer, NOTA, "Hal : 01") and the column header.
-// Layout follows Edmond's SKT dot-matrix reference (1 Dec 2026): solid rules only,
-// no boxes, no payment/notes lines; signatures and "Total Nota" at the foot.
+// Layout follows Edmond's SKT dot-matrix reference (1 Dec 2026, skt-reference.png):
+// solid rules only, no boxes, no payment/notes lines; signatures and "Total Nota" at
+// the foot. Rows sit at 6 lines per inch like the dot-matrix, so a 21-line nota with
+// its totals fits on one half or continuous-form sheet, as in the reference.
+// Kode, quantity, unit and amount columns are sized to the longest value on the
+// invoice, so old product codes and amounts at the cap are never cut off.
 // DOM is built with textContent only; order data never goes through innerHTML.
 
 export const PAPERS = ['a4', 'half', 'cf']
+export const DEFAULT_PAPER = 'cf'
 // Plain @page per paper for browsers without named pages (older Safari/Firefox).
 export const PAGE_RULES = {
   a4: '@page{size:210mm 297mm;margin:12mm}',
-  half: '@page{size:8.5in 5.5in;margin:6mm 7.95mm}',
-  cf: '@page{size:9.5in 5.5in;margin:6mm 20.65mm}',
+  half: '@page{size:8.5in 5.5in;margin:4.85mm 6.95mm}',
+  cf: '@page{size:9.5in 5.5in;margin:4.85mm 8.15mm}',
 }
 
 const LABELS = {
@@ -83,7 +88,7 @@ export function renderNota(root, doc, opts) {
   // Seller, invoice number and date on the left; the customer in the middle; NOTA and Hal on the right.
   function header() {
     const meta = el('dl', { class: 'n-meta' })
-    const row = (dt, kids) => meta.append(el('dt', { text: dt }), el('span', { class: 'n-c', text: ':', 'aria-hidden': 'true' }), el('dd', {}, ...kids))
+    const row = (dt, kids) => meta.append(el('dt', { text: dt }), el('dd', {}, ...kids))
     row(L.invoiceNo, [doc.invoiceNumber || '-', doc.revisedAt ? el('span', { class: 'n-rev', text: L.revised }) : null])
     row(L.date, [f.dmy(doc.issuedAt)])
     const hal = el('span', { class: 'n-hal', text: '01' })
@@ -102,17 +107,37 @@ export function renderNota(root, doc, opts) {
         el('p', { class: 'n-page' }, el('span', { text: L.page + ' : ' }), hal)))
     return { head, hal }
   }
+  // Column widths in characters (the font is monospace), from the longest value on the whole
+  // invoice so every page lines up. Codes longer than CODE_MAX wrap instead of being cut.
+  const CODE_MAX = 20, UNIT_MAX = 10
+  const longest = (vals, min = 0) => vals.reduce((m, v) => Math.max(m, String(v ?? '').length), min)
+  const widths = (() => {
+    const no = longest([L.no, String(items.length)])
+    const code = Math.min(CODE_MAX, longest(items.map(l => l.productSku || '-'), L.code.length))
+    const qty = longest(items.map(l => f.qty(l.quantity)), 4)
+    let unit = Math.max(3, Math.min(UNIT_MAX, longest(items.map(l => l.unit))))
+    const qtyUnitLabel = L.qtyUnit.length + 1
+    if (qty + unit + 2 < qtyUnitLabel) unit = qtyUnitLabel - qty - 2
+    const price = longest(items.map(l => f.amt(l.unitPrice)), L.price.length)
+    const total = longest(items.map(l => f.amt(l.lineTotal)), L.amount.length)
+    const w = { 'n-c-no': no + 1, 'n-c-code': Math.max(code, 6) + 2, 'n-c-qty': qty + 1, 'n-c-unit': unit + 1, 'n-c-price': price + 1, 'n-c-total': total + 1 }
+    // Breathing room between the amount columns, as on the reference, while Nama Barang keeps 32+ characters.
+    const avail = Math.floor(({ a4: 186, half: 202, cf: 225 }[opts.paper] || 186) / 1.905) // 9pt monospace: 0.6em = 1.905 mm
+    const used = Object.values(w).reduce((a, b) => a + b, 0)
+    if (avail - used - 6 >= 32) { w['n-c-price'] += 3; w['n-c-total'] += 3 }
+    return w
+  })()
   function itemsTable() {
     const t = el('table', { class: 'n-items' })
     const cg = el('colgroup')
-    for (const c of ['n-c-no', 'n-c-code', 'n-c-name', 'n-c-qty', 'n-c-unit', 'n-c-price', 'n-c-total']) cg.append(el('col', { class: c }))
+    for (const c of ['n-c-no', 'n-c-code', 'n-c-name', 'n-c-qty', 'n-c-unit', 'n-c-price', 'n-c-total']) cg.append(el('col', { class: c, style: widths[c] ? 'width:' + widths[c] + 'ch' : null }))
     t.append(cg, el('thead', {}, el('tr', {},
       el('th', { scope: 'col', text: L.no }), el('th', { scope: 'col', text: L.code }), el('th', { scope: 'col', text: L.item }),
       el('th', { colspan: '2', scope: 'col', class: 'n-qh', text: L.qtyUnit }), el('th', { class: 'n-r', scope: 'col', text: L.price }), el('th', { class: 'n-r', scope: 'col', text: L.amount }))), el('tbody'))
     return t
   }
   const itemRow = (l, n) => el('tr', {},
-    el('td', { class: 'n-no', text: n + '.' }),
+    el('td', { class: 'n-no', text: String(n) }),
     el('td', { class: 'n-code', text: l.productSku || '-' }),
     el('td', {}, el('div', { class: 'n-nama', text: l.productName || '' })),
     el('td', { class: 'n-num', text: f.qty(l.quantity) }),
