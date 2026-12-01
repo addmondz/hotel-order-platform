@@ -32,6 +32,7 @@ foreach ([
 ] as $path) {
     Route::get($path, $spa);
 }
+Route::redirect('/login', '/');
 
 Route::prefix('api')->group(function () {
     Route::get('/csrf', [StaffAuthController::class, 'csrf']);

@@ -20,6 +20,4 @@ export function orderState(order) {
 }
 export const stateLabels = { open: 'Open', invoiced: 'Invoiced', partial: 'Partially paid', paid: 'Paid', cancelled: 'Cancelled' }
 export const stateLabel = state => stateLabels[state] || state
-const compactCurrency = new Intl.NumberFormat('en-MY', { style: 'currency', currency: 'MYR', currencyDisplay: 'narrowSymbol', maximumFractionDigits: 0 })
-// Whole-ringgit amounts for the small summary tiles.
-export const moneyShort = value => compactCurrency.format(Math.round(Number(value ?? 0)))
+export const plural = (n, word, many = word + 's') => n + ' ' + (n === 1 ? word : many)

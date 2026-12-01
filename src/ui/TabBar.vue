@@ -20,7 +20,7 @@ const index = computed(() => Math.max(0, props.tabs.findIndex(t => t.key === pro
             <span v-if="t.badge" class="count" aria-hidden="true">{{ t.badge > 99 ? '99+' : t.badge }}</span>
             <span v-else-if="t.dot" class="dot" aria-hidden="true"></span>
           </span>
-          <span class="sr-only">{{ t.label }}<template v-if="t.badge">, {{ t.badge }} {{ t.badgeLabel || 'new' }}</template></span>
+          <span class="sr-only">{{ t.srLabel || t.label }}</span>
         </button>
       </div>
     </nav>

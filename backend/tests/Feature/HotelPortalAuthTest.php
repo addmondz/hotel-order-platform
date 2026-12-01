@@ -121,7 +121,8 @@ class HotelPortalAuthTest extends TestCase
             foreach (['/', '/customer', '/customer/orders', '/customer/catalog', '/customer/transactions', '/admin', '/admin/orders', '/admin/hotels', '/admin/products', '/admin/prices', '/admin/invoices', '/admin/more', '/customer/cart', '/customer/account'] as $url) {
                 $this->get($url)->assertOk()->assertHeader('Content-Type', 'text/html; charset=utf-8');
             }
-            $this->get('/customer/unknown')->assertNotFound();
+            $this->get('/customer/unknown')->assertNotFound()->assertSee('Back to sign in');
+            $this->get('/login')->assertRedirect('/');
             $this->getJson('/api/unknown')->assertNotFound();
         } finally {
             File::deleteDirectory($dir);
