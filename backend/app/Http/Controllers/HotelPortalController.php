@@ -93,7 +93,8 @@ class HotelPortalController extends Controller
     {
         return DB::table('orders')->where('customer_id', $hotelId)
             ->select(['id', 'customer_id', 'customer_name', 'status', 'source', 'portal_notes', 'total', 'invoice_number', 'issued_at', 'created_at', 'updated_at'])
-            ->selectSub(OrderDeskController::paidCentsQuery(), 'paid_cents');
+            ->selectSub(OrderDeskController::paidCentsQuery(), 'paid_cents')
+            ->selectSub(OrderDeskController::revisedAtQuery(), 'revised_at');
     }
 
     private function find(int $hotelId, string|int $id): array

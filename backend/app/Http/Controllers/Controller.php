@@ -22,13 +22,14 @@ abstract class Controller
      */
     protected function pageParams(Request $request): ?array
     {
+        $this->rejectListParams($request);
         if (! $request->query->has('limit')) {
             return null;
         }
-        $limit = (string) $request->query('limit');
-        $offset = (string) $request->query('offset', '0');
-        abort_unless(preg_match('/^\d{1,3}$/D', $limit) && (int) $limit >= 1 && (int) $limit <= 100, 400, __('limit must be between 1 and 100.'));
-        abort_unless(preg_match('/^\d{1,9}$/D', $offset), 400, __('offset must be zero or a positive integer.'));
+        $limit = $request->query('limit');
+        $offset = $request->query('offset', '0');
+        abort_unless(is_string($limit) && preg_match('/^\d{1,3}$/D', $limit) && (int) $limit >= 1 && (int) $limit <= 100, 422, __('limit must be between 1 and 100.'));
+        abort_unless(is_string($offset) && preg_match('/^\d{1,9}$/D', $offset), 422, __('offset must be zero or a positive integer.'));
 
         return [(int) $limit, (int) $offset];
     }
@@ -43,8 +44,17 @@ abstract class Controller
         return ['items' => array_values($map($rows)), 'total' => $total, 'limit' => $limit, 'offset' => $offset] + $extra;
     }
 
+    /** List filters are single values: limit[]=1 or status[]=x is a 422, never a server error. */
+    protected function rejectListParams(Request $request): void
+    {
+        foreach (['limit', 'offset', 'q', 'status', 'from', 'to', 'active', 'customerId', 'month'] as $name) {
+            abort_if(is_array($request->query($name)), 422, __('The :name parameter must be a single value.', ['name' => $name]));
+        }
+    }
+
     protected function searchTerm(Request $request): string
     {
+        $this->rejectListParams($request);
         $q = $request->query('q', '');
 
         return is_string($q) ? mb_substr(trim($q), 0, 100) : '';
@@ -64,6 +74,7 @@ abstract class Controller
     /** Local business date (YYYY-MM-DD) to the UTC bound used in stored timestamps. */
     protected function utcBound(mixed $value, bool $end): ?string
     {
+        abort_if(is_array($value), 422, __('Dates must use YYYY-MM-DD.'));
         if (! is_string($value) || $value === '') {
             return null;
         }

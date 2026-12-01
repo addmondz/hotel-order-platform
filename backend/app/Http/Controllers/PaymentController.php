@@ -41,11 +41,12 @@ class PaymentController extends Controller
         ]);
 
         $places = Money::places();
-        if (! preg_match($places === 0 ? '/\A[0-9]{1,13}(?:\.0{1,2})?\z/' : '/\A[0-9]{1,13}(?:\.[0-9]{1,2})?\z/', (string) $data['amount'])) {
+        $raw = (string) $data['amount'];
+        if (! preg_match($places === 0 ? '/\A[0-9]{1,13}(?:\.0{1,2})?\z/' : '/\A[0-9]{1,13}(?:\.[0-9]{1,2})?\z/', $raw)) {
             throw ValidationException::withMessages(['amount' => $places === 0 ? __('Enter a positive amount in whole rupiah.') : __('Enter a positive amount with up to two decimal places.')]);
         }
-        [$whole, $fraction] = array_pad(explode('.', (string) $data['amount'], 2), 2, '');
-        $amount = (int) $whole * Money::factor() + ($places ? (int) str_pad(substr($fraction, 0, $places), $places, '0') : 0);
+        [$whole, $fraction] = array_pad(explode('.', $raw, 2), 2, '');
+        $amount = (int) $whole * Money::SCALE + (int) str_pad(substr($fraction, 0, 2), 2, '0');
         if ($amount <= 0) {
             throw ValidationException::withMessages(['amount' => __('Payment must be greater than zero.')]);
         }
@@ -160,8 +161,11 @@ class PaymentController extends Controller
                 'recordedBy' => $row->username,
                 'createdAt' => CarbonImmutable::parse($row->created_at, 'UTC')->toISOString(),
             ])->all(),
+            'total' => Money::out($invoiceTotal),
             'paidTotal' => Money::out($paid),
             'balance' => Money::out(max(0, $balance)),
+            // Paid more than the (edited) invoice total: shown as a credit, never hidden.
+            'overpaid' => Money::out(max(0, -$balance)),
             'status' => $balance <= 0 ? 'paid' : ($paid === 0 ? 'unpaid' : 'partially_paid'),
         ];
     }

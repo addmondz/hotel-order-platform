@@ -28,33 +28,35 @@ class OrderDeskController extends Controller
         if ($value === null && ! $required) {
             return '';
         }
-        abort_unless(is_string($value), 400, "{$label} must be text.");
+        abort_unless(is_string($value), 400, __(':label must be text.', ['label' => __($label)]));
         $value = trim($value);
-        abort_if(($required && $value === '') || mb_strlen($value) > $max, 400, "{$label} must be ".($required ? "between 1 and {$max}" : "at most {$max}").' characters.');
+        abort_if(($required && $value === '') || mb_strlen($value) > $max, 400, $required
+            ? __(':label must be between 1 and :max characters.', ['label' => __($label), 'max' => $max])
+            : __(':label must be at most :max characters.', ['label' => __($label), 'max' => $max]));
 
         return $value;
     }
 
     private function positiveId(mixed $value, string $label = 'ID'): int
     {
-        abort_unless((is_int($value) || is_string($value)) && preg_match('/^\d{1,15}$/D', (string) $value) && (int) $value > 0, 400, "{$label} must be a positive integer.");
+        abort_unless((is_int($value) || is_string($value)) && preg_match('/^\d{1,15}$/D', (string) $value) && (int) $value > 0, 400, __(':label must be a positive integer.', ['label' => __($label)]));
 
         return (int) $value;
     }
 
     private function scaled(mixed $value, int $places, int $maximum, string $label, bool $positive = false): int
     {
-        abort_unless((is_int($value) || is_float($value) || is_string($value)) && preg_match('/^\d{1,8}(?:\.\d{1,'.$places.'})?$/D', (string) $value), 400, "{$label} must have up to {$places} decimal places.");
+        abort_unless((is_int($value) || is_float($value) || is_string($value)) && preg_match('/^\d{1,8}(?:\.\d{1,'.$places.'})?$/D', (string) $value), 400, __(':label must have up to :places decimal places.', ['label' => __($label), 'places' => $places]));
         $parts = explode('.', (string) $value, 2);
         $result = (int) $parts[0] * (10 ** $places) + (int) str_pad($parts[1] ?? '', $places, '0');
-        abort_if($result > $maximum || ($positive && $result === 0), 400, "{$label} is out of range.");
+        abort_if($result > $maximum || ($positive && $result === 0), 400, __(':label is out of range.', ['label' => __($label)]));
 
         return $result;
     }
 
-    private function cents(mixed $value): int
+    private function cents(mixed $value, ?int $keep = null): int
     {
-        return Money::parse($value, 'Price');
+        return Money::parse($value, 'Price', keep: $keep);
     }
 
     private function customer(int $id): object
@@ -165,6 +167,7 @@ class OrderDeskController extends Controller
             $newProduct['sku'] = null;
         }
         $newUnits = [];
+        $current = $id === null ? collect() : DB::table('product_units')->where('product_id', $id)->pluck('price', 'unit');
         foreach ($units as $unit) {
             abort_unless(is_array($unit), 400, 'Invalid product unit.');
             $key = mb_strtolower($this->field($unit['unit'] ?? null, 'Unit', 32, true));
@@ -172,7 +175,7 @@ class OrderDeskController extends Controller
             $stock = $unit['stock'] ?? null;
             $newUnits[$key] = [
                 'unit' => $key,
-                'price' => $this->cents($unit['price'] ?? null),
+                'price' => $this->cents($unit['price'] ?? null, isset($current[$key]) ? (int) $current[$key] : null),
                 'stock' => $stock === null || $stock === '' ? null : $this->scaled($stock, 3, 10_000_000, 'Stock'),
             ];
         }
@@ -246,7 +249,9 @@ class OrderDeskController extends Controller
     {
         $input = $this->input($request);
         [$customer, $product, $unit] = $this->priceKey($input);
-        $price = $this->cents($input['price'] ?? null);
+        $existing = DB::table('customer_prices as prices')->join('product_units as units', 'units.id', '=', 'prices.product_unit_id')
+            ->where('prices.customer_id', $customer)->where('units.product_id', $product)->where('units.unit', $unit)->value('prices.price');
+        $price = $this->cents($input['price'] ?? null, $existing === null ? null : (int) $existing);
         DB::transaction(function () use ($customer, $product, $unit, $price) {
             abort_unless(DB::table('products')->where('id', $product)->lockForUpdate()->first(), 404, 'Product not found.');
             $this->customer($customer);
@@ -283,7 +288,14 @@ class OrderDeskController extends Controller
             ->join('users as editor', 'editor.id', '=', 'orders.updated_by')
             ->leftJoin('users as issuer', 'issuer.id', '=', 'orders.issued_by')
             ->select(['orders.*', 'creator.username as created_username', 'editor.username as updated_username', 'issuer.username as issued_username'])
-            ->selectSub(self::paidCentsQuery(), 'paid_cents');
+            ->selectSub(self::paidCentsQuery(), 'paid_cents')
+            ->selectSub(self::revisedAtQuery(), 'revised_at');
+    }
+
+    /** Time of the latest edit of the outer `orders` row. */
+    public static function revisedAtQuery()
+    {
+        return DB::table('order_events')->selectRaw('MAX(happened_at)')->whereColumn('order_events.order_id', 'orders.id')->where('order_events.action', 'edited');
     }
 
     /** Sum of recorded invoice payments (in cents) for the outer `orders` row. */
@@ -301,6 +313,10 @@ class OrderDeskController extends Controller
         return [
             'paidTotal' => Money::out($paid),
             'balance' => $invoiced ? Money::out(max(0, (int) $record->total - $paid)) : null,
+            'overpaid' => $invoiced ? Money::out(max(0, $paid - (int) $record->total)) : null,
+            // Set when the invoice was edited after it was issued ("Revised on ..." on the invoice).
+            'revisedAt' => $invoiced && ! empty($record->revised_at) && $record->issued_at !== null && $record->revised_at >= $record->issued_at
+                ? CarbonImmutable::parse($record->revised_at, 'UTC')->toISOString() : null,
             'paymentStatus' => $invoiced ? ((int) $record->total - $paid <= 0 ? 'paid' : ($paid > 0 ? 'partially_paid' : 'unpaid')) : null,
         ];
     }
@@ -431,9 +447,12 @@ class OrderDeskController extends Controller
         $id = $this->positiveId($id);
         $this->order($id, false);
         $events = DB::table('order_events')->join('users', 'users.id', '=', 'order_events.user_id')
-            ->where('order_id', $id)->orderByDesc('order_events.id')->get(['username', 'action', 'happened_at']);
+            ->where('order_id', $id)->orderByDesc('order_events.id')->get(['username', 'action', 'happened_at', 'details']);
 
-        return response()->json($events->map(fn ($log) => ['username' => $log->username, 'action' => $log->action, 'happenedAt' => $this->isoDate($log->happened_at)]));
+        return response()->json($events->map(fn ($log) => [
+            'username' => $log->username, 'action' => $log->action, 'happenedAt' => $this->isoDate($log->happened_at),
+            'changes' => $log->details === null ? null : $this->presentChanges(json_decode($log->details, true) ?: []),
+        ]));
     }
 
     private function expectRevision(array $input, object $order): void
@@ -443,9 +462,64 @@ class OrderDeskController extends Controller
         }
     }
 
-    private function orderEvent(int $order, int $user, string $action, string $at): void
+    private function orderEvent(int $order, int $user, string $action, string $at, ?array $details = null): void
     {
-        DB::table('order_events')->insert(['order_id' => $order, 'user_id' => $user, 'action' => $action, 'happened_at' => $at]);
+        DB::table('order_events')->insert([
+            'order_id' => $order, 'user_id' => $user, 'action' => $action, 'happened_at' => $at,
+            'details' => $details === null ? null : json_encode($details, JSON_UNESCAPED_UNICODE),
+        ]);
+    }
+
+    /** Line as recorded in the history: stored integers, so later currency switches don't change it. */
+    private static function historyLine(array|object $line): array
+    {
+        $line = (array) $line;
+
+        return ['product' => $line['product_name'], 'unit' => $line['unit'], 'quantity' => (int) $line['quantity'], 'unitPrice' => (int) $line['unit_price'], 'lineTotal' => (int) $line['line_total']];
+    }
+
+    /**
+     * What an edit changed, with before and after values. Who and when are the
+     * event's user and time. Amounts are stored integers (hundredths).
+     */
+    private function editChanges(object $old, array $oldLines, array $order, array $newLines): array
+    {
+        $changes = [];
+        if ((int) $old->customer_id !== (int) $order['customer_id']) {
+            $changes['customer'] = ['before' => $old->customer_name, 'after' => $order['customer_name']];
+        }
+        if ((string) $old->notes !== (string) $order['notes']) {
+            $changes['notes'] = ['before' => $old->notes, 'after' => $order['notes']];
+        }
+        if ((int) $old->total !== (int) $order['total']) {
+            $changes['total'] = ['before' => (int) $old->total, 'after' => (int) $order['total']];
+        }
+        $before = array_map([self::class, 'historyLine'], $oldLines);
+        $after = array_map([self::class, 'historyLine'], $newLines);
+        if ($before !== $after) {
+            $changes['items'] = ['before' => $before, 'after' => $after];
+        }
+        if ($old->status === 'invoiced') {
+            $changes['invoiceNumber'] = $old->invoice_number;
+        }
+
+        return $changes;
+    }
+
+    /** History changes for the API: amounts in major units. */
+    private function presentChanges(array $changes): array
+    {
+        if (isset($changes['total'])) {
+            $changes['total'] = array_map(fn ($v) => Money::out($v), $changes['total']);
+        }
+        foreach (['before', 'after'] as $side) {
+            if (isset($changes['items'][$side])) {
+                $changes['items'][$side] = array_map(fn ($l) => ['product' => $l['product'], 'unit' => $l['unit'], 'quantity' => $l['quantity'] / 1000,
+                    'unitPrice' => Money::out($l['unitPrice']), 'lineTotal' => Money::out($l['lineTotal'])], $changes['items'][$side]);
+            }
+        }
+
+        return $changes;
     }
 
     public function createOrder(Request $request)
@@ -498,7 +572,7 @@ class OrderDeskController extends Controller
                 'product_id' => $this->positiveId($item['productId'] ?? null, 'Product ID'),
                 'unit' => mb_strtolower($this->field($item['unit'] ?? null, 'Unit', 32, true)),
                 'quantity' => $this->scaled($item['quantity'] ?? null, 3, 10_000_000, 'Quantity', true),
-                'unit_price' => $source === 'staff' && isset($item['unitPrice']) ? $this->cents($item['unitPrice']) : null,
+                'unit_price' => $source === 'staff' && isset($item['unitPrice']) ? $item['unitPrice'] : null,
             ];
         }
 
@@ -509,15 +583,22 @@ class OrderDeskController extends Controller
                 $this->assertEditable($old); // re-checked under the row lock
                 $this->expectRevision($input, $old);
                 abort_if($old->source === 'portal' && (int) $old->customer_id !== $customerId, 409, 'A hotel-submitted order cannot be moved to a different hotel.');
+                // Payments belong to the hotel that paid them: an order with payments can't change hotel.
+                abort_if((int) $old->customer_id !== $customerId && DB::table('invoice_payments')->where('order_id', $orderId)->exists(), 409,
+                    __('This order has payments recorded, so it can’t be moved to a different hotel.'));
             }
             // Serialize catalog changes with every order write that uses the affected products.
             $productIds = array_values(array_unique(array_column($validated, 'product_id')));
             $products = DB::table('products')->whereIn('id', $productIds)->orderBy('id')->lockForUpdate()->get()->keyBy('id');
             $customer = $this->customer($customerId);
             $oldUnits = [];
+            $oldLines = [];
+            $oldTotals = [];
             if ($old) {
-                foreach (DB::table('order_items')->where('order_id', $orderId)->get() as $line) {
-                    $oldUnits[$line->product_id][$line->unit] = true;
+                $oldLines = DB::table('order_items')->where('order_id', $orderId)->orderBy('position')->get()->all();
+                foreach ($oldLines as $line) {
+                    $oldUnits[$line->product_id][$line->unit] = (int) $line->unit_price;
+                    $oldTotals[$line->product_id][$line->unit][$line->quantity.'@'.$line->unit_price] = (int) $line->line_total;
                 }
             }
             $catalog = [];
@@ -535,8 +616,11 @@ class OrderDeskController extends Controller
                 $unit = $catalog[$p][$u] ?? null;
                 $product = $products->get($p);
                 abort_unless($unit && $product && ($product->active || isset($oldUnits[$p][$u])), 400, 'Product or selling unit is unavailable.');
-                $line['unit_price'] ??= (int) ($unit->customer_price ?? $unit->price);
-                $line['line_total'] = intdiv($line['quantity'] * $line['unit_price'] + 500, 1000);
+                $line['unit_price'] = $line['unit_price'] === null
+                    ? (int) ($unit->customer_price ?? $unit->price)
+                    : $this->cents($line['unit_price'], $oldUnits[$p][$u] ?? null);
+                // An unchanged line keeps its stored total, so re-saving never re-rounds it.
+                $line['line_total'] = $oldTotals[$p][$u][$line['quantity'].'@'.$line['unit_price']] ?? Money::lineTotal($line['quantity'], $line['unit_price']);
                 $line['product_name'] = $product->name;
                 $line['position'] = $position;
                 $total += $line['line_total'];
@@ -558,7 +642,7 @@ class OrderDeskController extends Controller
                 ]);
             }
             DB::table('order_items')->insert(array_map(fn ($line) => $line + ['order_id' => $orderId], $lines));
-            $this->orderEvent($orderId, $userId, $old ? 'edited' : 'created', $at);
+            $this->orderEvent($orderId, $userId, $old ? 'edited' : 'created', $at, $old ? $this->editChanges($old, $oldLines, $order, $lines) : null);
 
             return $this->order($orderId);
         }, 3);
