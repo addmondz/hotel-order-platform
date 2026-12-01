@@ -4,7 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Support\BusinessTime;
 use App\Support\Money;
+use App\Support\ReceiptImage;
 use Carbon\CarbonImmutable;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -36,6 +38,8 @@ class PaymentController extends Controller
             'paidOn' => ['required', 'date_format:Y-m-d', 'before_or_equal:'.$today],
             'reference' => ['nullable', 'string', 'max:255'],
             'receipt' => ['nullable', 'file', 'max:5120'],
+            // Client-generated id of this submit: a repeated submit (double click, retry) is recorded once.
+            'requestKey' => ['nullable', 'string', 'regex:/\A[A-Za-z0-9-]{8,64}\z/'],
         ], [
             'paidOn.before_or_equal' => __('Payment date cannot be in the future.'),
             'paidOn.date_format' => __('Enter the payment date as YYYY-MM-DD.'),
@@ -56,6 +60,10 @@ class PaymentController extends Controller
         }
         $order = $this->invoice($id);
         $orderId = (int) $order->id;
+        $key = $data['requestKey'] ?? null;
+        if ($key !== null && DB::table('invoice_payments')->where('order_id', $orderId)->where('request_key', $key)->exists()) {
+            return $this->json($this->summary($orderId, (int) $order->total) + ['duplicate' => true]);
+        }
         $file = $data['receipt'] ?? null;
         $path = null;
         $mime = null;
@@ -67,27 +75,40 @@ class PaymentController extends Controller
                 $dir = 'invoice-receipts/'.$orderId;
                 $name = Str::uuid().'.'.self::IMAGE_EXTENSIONS[$mime];
                 $path = $dir.'/'.$name;
-                abort_unless($disk->putFileAs($dir, $file, $name, 'private') === $path, 500, 'Could not save the receipt.');
+                // Stored as a freshly encoded image, so nothing appended to the upload is kept.
+                abort_unless($disk->put($path, ReceiptImage::reencode($file->getPathname(), $mime), 'private'), 500, 'Could not save the receipt.');
             }
 
-            $summary = DB::transaction(function () use ($request, $id, $orderId, $data, $amount, $path, $mime, $places) {
+            $summary = DB::transaction(function () use ($request, $id, $orderId, $data, $amount, $path, $mime, $places, $key) {
                 $invoice = $this->invoice($id, lock: true);
-                $paid = (int) DB::table('invoice_payments')->where('order_id', $orderId)->sum('amount');
+                if ($key !== null && DB::table('invoice_payments')->where('order_id', $orderId)->where('request_key', $key)->exists()) {
+                    return null;
+                }
+                $paid = (int) DB::table('invoice_payments')->where('order_id', $orderId)->whereNull('voided_at')->sum('amount');
                 $balance = (int) $invoice->total - $paid;
                 abort_if($amount > $balance, 409, __('The payment exceeds the outstanding balance. Refresh the invoice to see the current balance.'));
                 if ($places === 0 && $amount % Money::SCALE !== 0 && $amount !== $balance) {
                     throw ValidationException::withMessages(['amount' => __('Enter a positive amount in whole rupiah.')]);
                 }
 
-                DB::table('invoice_payments')->insert([
-                    'order_id' => $orderId,
-                    'amount' => $amount,
-                    'paid_on' => $data['paidOn'],
-                    'reference' => $data['reference'] ?? null,
-                    'receipt_path' => $path,
-                    'receipt_mime' => $mime,
-                    'recorded_by' => $request->user()->id,
-                    'created_at' => now('UTC')->toDateTimeString(),
+                $at = now('UTC')->toDateTimeString();
+                try {
+                    $paymentId = DB::table('invoice_payments')->insertGetId([
+                        'order_id' => $orderId,
+                        'amount' => $amount,
+                        'paid_on' => $data['paidOn'],
+                        'reference' => $data['reference'] ?? null,
+                        'receipt_path' => $path,
+                        'receipt_mime' => $mime,
+                        'recorded_by' => $request->user()->id,
+                        'created_at' => $at,
+                        'request_key' => $key,
+                    ]);
+                } catch (UniqueConstraintViolationException) {
+                    return null;
+                }
+                OrderDeskController::paymentEvent($orderId, (int) $request->user()->id, 'payment_recorded', $at, [
+                    'paymentId' => $paymentId, 'amount' => $amount, 'paidOn' => $data['paidOn'], 'reference' => $data['reference'] ?? null,
                 ]);
 
                 return $this->summary($orderId, (int) $invoice->total);
@@ -104,8 +125,50 @@ class PaymentController extends Controller
             }
             throw $error;
         }
+        if ($summary === null) {
+            // The same submit was recorded by a parallel request; drop this copy's receipt.
+            if ($path !== null) {
+                $disk->delete($path);
+            }
+
+            return $this->json($this->summary($orderId, (int) $order->total) + ['duplicate' => true]);
+        }
 
         return $this->json($summary, 201);
+    }
+
+    /**
+     * Corrects a mistaken payment: it stays listed (struck through, with the reason)
+     * and in the order history, but no longer counts towards the paid total.
+     * Record the right amount as a new payment afterwards.
+     */
+    public function void(Request $request, string $id, string $payment): JsonResponse
+    {
+        abort_unless(preg_match('/^\d{1,15}$/D', $payment) && (int) $payment > 0, 422, __(':label must be a positive integer.', ['label' => __('ID')]));
+        $data = $request->validate(['reason' => ['required', 'string', 'max:255']], [
+            'reason.required' => __('Enter why this payment is being voided.'),
+        ]);
+        $reason = trim($data['reason']);
+        if ($reason === '') {
+            throw ValidationException::withMessages(['reason' => __('Enter why this payment is being voided.')]);
+        }
+        $userId = (int) $request->user()->id;
+
+        $summary = DB::transaction(function () use ($id, $payment, $reason, $userId) {
+            $invoice = $this->invoice($id, lock: true);
+            $row = DB::table('invoice_payments')->where('order_id', $invoice->id)->where('id', (int) $payment)->lockForUpdate()->first()
+                ?? abort(404, __('Payment not found.'));
+            abort_if($row->voided_at !== null, 409, __('This payment has already been voided.'));
+            $at = now('UTC')->toDateTimeString();
+            DB::table('invoice_payments')->where('id', $row->id)->update(['voided_at' => $at, 'voided_by' => $userId, 'void_reason' => $reason]);
+            OrderDeskController::paymentEvent((int) $invoice->id, $userId, 'payment_voided', $at, [
+                'paymentId' => (int) $row->id, 'amount' => (int) $row->amount, 'paidOn' => $row->paid_on, 'reference' => $row->reference, 'reason' => $reason,
+            ]);
+
+            return $this->summary((int) $invoice->id, (int) $invoice->total);
+        }, 3);
+
+        return $this->json($summary);
     }
 
     public function receipt(string $id, string $payment): StreamedResponse
@@ -141,7 +204,7 @@ class PaymentController extends Controller
         $mime = $file->getMimeType();
         $headers = @getimagesize($file->getPathname());
         if (! $headers || ! isset(self::IMAGE_EXTENSIONS[$mime]) || $headers['mime'] !== $mime
-            || $headers[0] < 1 || $headers[1] < 1 || $headers[0] * $headers[1] > 64_000_000) {
+            || $headers[0] < 1 || $headers[1] < 1 || $headers[0] * $headers[1] > ReceiptImage::MAX_PIXELS) {
             throw ValidationException::withMessages(['receipt' => __('Upload a valid JPEG, PNG, or WebP receipt image.')]);
         }
 
@@ -152,10 +215,11 @@ class PaymentController extends Controller
     {
         $records = DB::table('invoice_payments as p')
             ->join('users as u', 'u.id', '=', 'p.recorded_by')
+            ->leftJoin('users as v', 'v.id', '=', 'p.voided_by')
             ->where('p.order_id', $orderId)
             ->orderByDesc('p.id')
-            ->get(['p.id', 'p.amount', 'p.paid_on', 'p.reference', 'p.receipt_path', 'p.created_at', 'u.username']);
-        $paid = (int) $records->sum('amount');
+            ->get(['p.id', 'p.amount', 'p.paid_on', 'p.reference', 'p.receipt_path', 'p.created_at', 'u.username', 'p.voided_at', 'p.void_reason', 'v.username as voided_username']);
+        $paid = (int) $records->whereNull('voided_at')->sum('amount');
         $balance = $invoiceTotal - $paid;
 
         return [
@@ -167,6 +231,9 @@ class PaymentController extends Controller
                 'receiptUrl' => $row->receipt_path ? route('invoice-payments.receipt', ['id' => $orderId, 'payment' => $row->id], false) : null,
                 'recordedBy' => $row->username,
                 'createdAt' => CarbonImmutable::parse($row->created_at, 'UTC')->toISOString(),
+                'voidedAt' => $row->voided_at === null ? null : CarbonImmutable::parse($row->voided_at, 'UTC')->toISOString(),
+                'voidedBy' => $row->voided_username,
+                'voidReason' => $row->void_reason,
             ])->all(),
             'total' => Money::out($invoiceTotal),
             'paidTotal' => Money::out($paid),

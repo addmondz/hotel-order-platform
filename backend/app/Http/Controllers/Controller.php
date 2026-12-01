@@ -10,7 +10,7 @@ use Illuminate\Http\Request;
 abstract class Controller
 {
     /** Paid amount (stored integer) for the outer `orders` row. */
-    public const PAID_SQL = '(SELECT COALESCE(SUM(invoice_payments.amount), 0) FROM invoice_payments WHERE invoice_payments.order_id = orders.id)';
+    public const PAID_SQL = '(SELECT COALESCE(SUM(invoice_payments.amount), 0) FROM invoice_payments WHERE invoice_payments.order_id = orders.id AND invoice_payments.voided_at IS NULL)';
 
     /**
      * limit/offset paging. Returns null when the client did not ask for a page,
@@ -21,11 +21,12 @@ abstract class Controller
     protected function pageParams(Request $request): ?array
     {
         $this->rejectListParams($request);
+        $offset = $request->query('offset', '0');
+        abort_unless(is_string($offset) && preg_match('/^\d{1,9}$/D', $offset), 422, __('offset must be zero or a positive integer.'));
         if (! $request->query->has('limit')) {
             return null;
         }
         $limit = $request->query('limit');
-        $offset = $request->query('offset', '0');
         abort_unless(is_string($limit) && preg_match('/^\d{1,3}$/D', $limit) && (int) $limit >= 1 && (int) $limit <= 100, 422, __('limit must be between 1 and 100.'));
         abort_unless(is_string($offset) && preg_match('/^\d{1,9}$/D', $offset), 422, __('offset must be zero or a positive integer.'));
 
@@ -45,7 +46,7 @@ abstract class Controller
     /** List filters are single values: limit[]=1 or status[]=x is a 422, never a server error. */
     protected function rejectListParams(Request $request): void
     {
-        foreach (['limit', 'offset', 'q', 'status', 'from', 'to', 'active', 'customerId', 'month'] as $name) {
+        foreach (['limit', 'offset', 'q', 'status', 'from', 'to', 'active', 'customerId', 'month', 'sort', 'scope'] as $name) {
             abort_if(is_array($request->query($name)), 422, __('The :name parameter must be a single value.', ['name' => $name]));
         }
     }
@@ -83,8 +84,9 @@ abstract class Controller
     }
 
     /** SQL that limits `orders` to one display state (open, invoiced = unpaid, partial, paid, cancelled). */
-    protected function whereOrderState(Builder $query, string $state): void
+    protected function whereOrderState(Builder $query, mixed $state): void
     {
+        abort_unless(is_string($state), 422, __('Unknown status filter.'));
         $paid = self::PAID_SQL;
         match ($state) {
             'open', 'cancelled' => $query->where('orders.status', $state),

@@ -27,10 +27,11 @@ class HotelPortalController extends Controller
         abort_unless($hotel, 404, 'Hotel not found.');
         $products = DB::table('products')->where('products.active', true)
             ->whereExists(fn ($q) => $q->from('product_units as units')->whereColumn('units.product_id', 'products.id'))
-            ->orderBy('products.name')->orderBy('products.id')->select(['products.id', 'products.name', 'products.sku']);
+            ->orderBy('products.name')->orderBy('products.id')->select(['products.id', 'products.name', 'products.sku', 'products.legacy_sku']);
         if (($term = $this->searchTerm($request)) !== '') {
             $like = $this->like($term);
-            $products->where(fn ($q) => $q->whereRaw('LOWER(products.name) LIKE ?', [$like])->orWhereRaw('LOWER(COALESCE(products.sku, \'\')) LIKE ?', [$like]));
+            $products->where(fn ($q) => $q->whereRaw('LOWER(products.name) LIKE ?', [$like])->orWhereRaw('LOWER(COALESCE(products.sku, \'\')) LIKE ?', [$like])
+                ->orWhereRaw('LOWER(COALESCE(products.legacy_sku, \'\')) LIKE ?', [$like]));
         }
         $map = function (Collection $page) use ($hotelId) {
             $units = DB::table('product_units as units')
@@ -43,6 +44,7 @@ class HotelPortalController extends Controller
 
             return $page->map(fn ($product) => [
                 'id' => (int) $product->id, 'name' => $product->name, 'sku' => $product->sku ?? '',
+                'legacySku' => ($product->legacy_sku ?? '') === '' ? null : $product->legacy_sku,
                 'units' => $units->get($product->id, collect())->map(fn ($unit) => ['unit' => $unit->unit, 'price' => Money::out($unit->effective_price)])->values()->all(),
             ])->all();
         };
@@ -61,9 +63,11 @@ class HotelPortalController extends Controller
         $hotelId = $this->hotelId($request);
 
         $page = $this->pageParams($request);
+        $status = $request->query('status', 'all');
 
-        return $this->json(DB::transaction(function () use ($hotelId, $page) {
+        return $this->json(DB::transaction(function () use ($hotelId, $page, $status) {
             $query = $this->query($hotelId)->orderByDesc('id');
+            $this->whereOrderState($query, $status);
             $map = function (Collection $orders) {
                 $items = DB::table('order_items')->whereIn('order_id', $orders->pluck('id'))->orderBy('position')
                     ->get(['order_id', 'product_id', 'product_name', 'product_sku', 'unit', 'quantity', 'unit_price', 'line_total'])
@@ -92,7 +96,7 @@ class HotelPortalController extends Controller
     private function query(int $hotelId): Builder
     {
         return DB::table('orders')->where('customer_id', $hotelId)
-            ->select(['id', 'customer_id', 'customer_name', 'customer_phone', 'customer_code', 'customer_address', 'status', 'source', 'portal_notes', 'total', 'invoice_number', 'issued_at', 'created_at', 'updated_at'])
+            ->select(['id', 'customer_id', 'customer_name', 'customer_phone', 'customer_code', 'customer_address', 'status', 'source', 'portal_notes', 'total', 'invoice_number', 'issued_at', 'created_at', 'updated_at', 'voided_at'])
             ->selectSub(OrderDeskController::paidCentsQuery(), 'paid_cents')
             ->selectSub(OrderDeskController::revisedAtQuery(), 'revised_at');
     }
@@ -106,7 +110,7 @@ class HotelPortalController extends Controller
                 ->get(['product_id', 'product_name', 'product_sku', 'unit', 'quantity', 'unit_price', 'line_total']);
             $payload = $this->payload($order, $items);
             // Payments for the printed invoice (date, amount, reference only; receipts stay staff-only).
-            $payload['payments'] = $order->status === 'invoiced' ? DB::table('invoice_payments')->where('order_id', $order->id)->orderBy('paid_on')->orderBy('id')
+            $payload['payments'] = $order->status === 'invoiced' ? DB::table('invoice_payments')->where('order_id', $order->id)->whereNull('voided_at')->orderBy('paid_on')->orderBy('id')
                 ->get(['amount', 'paid_on', 'reference'])->map(fn ($p) => ['amount' => Money::out($p->amount), 'paidOn' => $p->paid_on, 'reference' => $p->reference])->all() : [];
 
             return $payload;
@@ -135,6 +139,7 @@ class HotelPortalController extends Controller
             'issuedAt' => $this->isoDate($order->issued_at),
             'createdAt' => $this->isoDate($order->created_at),
             'updatedAt' => $this->isoDate($order->updated_at),
+            'voidedAt' => $this->isoDate($order->voided_at ?? null),
         ] + OrderDeskController::paymentFields($order) + [
             'items' => $items->map(fn ($line) => [
                 'productId' => (int) $line->product_id,

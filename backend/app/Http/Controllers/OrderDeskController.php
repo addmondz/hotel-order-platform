@@ -145,7 +145,8 @@ class OrderDeskController extends Controller
 
         return [
             'id' => (int) $record->id, 'name' => $record->name,
-            'sku' => $record->sku ?? '', 'active' => (bool) $record->active, 'units' => $rows,
+            'sku' => $record->sku ?? '', 'legacySku' => ($record->legacy_sku ?? '') === '' ? null : $record->legacy_sku,
+            'active' => (bool) $record->active, 'units' => $rows,
         ];
     }
 
@@ -154,8 +155,11 @@ class OrderDeskController extends Controller
         $query = DB::table('products')->orderBy('name')->orderBy('id');
         if (($term = $this->searchTerm($request)) !== '') {
             $like = $this->like($term);
-            $query->where(fn ($q) => $q->whereRaw('LOWER(name) LIKE ?', [$like])->orWhereRaw('LOWER(COALESCE(sku, \'\')) LIKE ?', [$like]));
+            $query->where(fn ($q) => $q->whereRaw('LOWER(name) LIKE ?', [$like])->orWhereRaw('LOWER(COALESCE(sku, \'\')) LIKE ?', [$like])
+                ->orWhereRaw('LOWER(COALESCE(legacy_sku, \'\')) LIKE ?', [$like]));
         }
+        $active = $request->query('active');
+        abort_unless($active === null || $active === 'true' || $active === 'false' || $active === 'all', 422, __('active must be true, false or all.'));
         $counts = null;
         if (($page = $this->pageParams($request)) !== null) {
             $counted = clone $query;
@@ -165,7 +169,6 @@ class OrderDeskController extends Controller
                 'inactive' => (clone $counted)->where('active', false)->count(),
             ];
         }
-        $active = $request->query('active');
         if ($active === 'true' || $active === 'false') {
             $query->where('active', $active === 'true');
         }
@@ -323,7 +326,8 @@ class OrderDeskController extends Controller
             ->join('users as creator', 'creator.id', '=', 'orders.created_by')
             ->join('users as editor', 'editor.id', '=', 'orders.updated_by')
             ->leftJoin('users as issuer', 'issuer.id', '=', 'orders.issued_by')
-            ->select(['orders.*', 'creator.username as created_username', 'editor.username as updated_username', 'issuer.username as issued_username'])
+            ->leftJoin('users as voider', 'voider.id', '=', 'orders.voided_by')
+            ->select(['orders.*', 'creator.username as created_username', 'editor.username as updated_username', 'issuer.username as issued_username', 'voider.username as voided_username'])
             ->selectSub(self::paidCentsQuery(), 'paid_cents')
             ->selectSub(self::revisedAtQuery(), 'revised_at');
     }
@@ -337,7 +341,7 @@ class OrderDeskController extends Controller
     /** Sum of recorded invoice payments (in cents) for the outer `orders` row. */
     public static function paidCentsQuery()
     {
-        return DB::table('invoice_payments')->selectRaw('COALESCE(SUM(amount), 0)')->whereColumn('invoice_payments.order_id', 'orders.id');
+        return DB::table('invoice_payments')->selectRaw('COALESCE(SUM(amount), 0)')->whereColumn('invoice_payments.order_id', 'orders.id')->whereNull('invoice_payments.voided_at');
     }
 
     /** Payment fields shared by staff and portal order payloads. */
@@ -383,6 +387,9 @@ class OrderDeskController extends Controller
             'createdBy' => $record->created_username,
             'updatedBy' => $record->updated_username,
             'issuedBy' => $record->issued_username,
+            'voidedAt' => $this->isoDate($record->voided_at ?? null),
+            'voidedBy' => $record->voided_username ?? null,
+            'voidReason' => $record->void_reason ?? null,
         ] + self::paymentFields($record);
         if ($includeItems) {
             $result['items'] = DB::table('order_items')->where('order_id', $record->id)->orderBy('position')->get()->map(fn ($line) => [
@@ -415,13 +422,20 @@ class OrderDeskController extends Controller
     public function listOrders(Request $request)
     {
         $query = $this->ordersQuery();
-        $invoices = $request->query('scope') === 'invoices';
-        if ($invoices) {
-            $query->where('orders.status', 'invoiced')->orderByDesc('orders.issued_at');
+        $this->rejectListParams($request);
+        $scope = $request->query('scope', 'orders');
+        abort_unless(in_array($scope, ['orders', 'invoices'], true), 422, __('scope must be orders or invoices.'));
+        $sort = $request->query('sort', 'newest');
+        abort_unless(in_array($sort, ['newest', 'oldest'], true), 422, __('sort must be newest or oldest.'));
+        $direction = $sort === 'oldest' ? 'asc' : 'desc';
+        if ($request->query->has('customerId')) {
+            $query->where('orders.customer_id', $this->positiveId($request->query('customerId'), 'Customer ID', 422));
         }
-        $query->orderByDesc('orders.id');
-        $status = $request->query('status', 'all');
-        $this->whereOrderState($query, is_string($status) ? $status : 'all');
+        if ($scope === 'invoices') {
+            $query->where('orders.status', 'invoiced')->orderBy('orders.issued_at', $direction);
+        }
+        $query->orderBy('orders.id', $direction);
+        $this->whereOrderState($query, $request->query('status', 'all'));
         if (($from = $this->utcBound($request->query('from'), false)) !== null) {
             $query->where('orders.created_at', '>=', $from);
         }
@@ -434,7 +448,10 @@ class OrderDeskController extends Controller
             $query->where(function ($q) use ($like, $id) {
                 $q->whereRaw('LOWER(orders.customer_name) LIKE ?', [$like])
                     ->orWhereRaw('LOWER(orders.customer_phone) LIKE ?', [$like])
-                    ->orWhereRaw('LOWER(COALESCE(orders.invoice_number, \'\')) LIKE ?', [$like]);
+                    ->orWhereRaw('LOWER(COALESCE(orders.invoice_number, \'\')) LIKE ?', [$like])
+                    // Product codes printed on the order, including old codes kept on invoiced lines.
+                    ->orWhereExists(fn ($items) => $items->selectRaw('1')->from('order_items')->whereColumn('order_items.order_id', 'orders.id')
+                        ->whereRaw('LOWER(COALESCE(order_items.product_sku, \'\')) LIKE ?', [$like]));
                 if ($id !== null) {
                     $q->orWhere('orders.id', $id);
                 }
@@ -500,8 +517,10 @@ class OrderDeskController extends Controller
         ]));
     }
 
-    private function expectRevision(array $input, object $order): void
+    /** Optimistic locking. Order edits must send the revision they started from; status changes may. */
+    private function expectRevision(array $input, object $order, bool $required = false): void
     {
+        abort_if($required && ! isset($input['revision']), 400, __('Order version is required. Reload the order and try again.'));
         if (isset($input['revision'])) {
             abort_if($this->positiveId($input['revision'], 'Order version') !== (int) $order->revision, 409, 'Another employee changed this order. Reload it before using your changes.');
         }
@@ -556,6 +575,9 @@ class OrderDeskController extends Controller
     {
         if (isset($changes['total'])) {
             $changes['total'] = array_map(fn ($v) => Money::out($v), $changes['total']);
+        }
+        if (isset($changes['amount']) && is_int($changes['amount'])) {
+            $changes['amount'] = Money::out($changes['amount']);
         }
         foreach (['before', 'after'] as $side) {
             if (isset($changes['items'][$side])) {
@@ -626,10 +648,10 @@ class OrderDeskController extends Controller
             if ($orderId !== null) {
                 $old = DB::table('orders')->where('id', $orderId)->lockForUpdate()->first() ?? abort(404, 'Order not found.');
                 $this->assertEditable($old); // re-checked under the row lock
-                $this->expectRevision($input, $old);
+                $this->expectRevision($input, $old, required: true);
                 abort_if($old->source === 'portal' && (int) $old->customer_id !== $customerId, 409, 'A hotel-submitted order cannot be moved to a different hotel.');
                 // Payments belong to the hotel that paid them: an order with payments can't change hotel.
-                abort_if((int) $old->customer_id !== $customerId && DB::table('invoice_payments')->where('order_id', $orderId)->exists(), 409,
+                abort_if((int) $old->customer_id !== $customerId && DB::table('invoice_payments')->where('order_id', $orderId)->whereNull('voided_at')->exists(), 409,
                     __('This order has payments recorded, so it can’t be moved to a different hotel.'));
             }
             // Serialize catalog changes with every order write that uses the affected products.
@@ -639,11 +661,13 @@ class OrderDeskController extends Controller
             $oldUnits = [];
             $oldLines = [];
             $oldTotals = [];
+            $oldSnapshots = [];
             if ($old) {
                 $oldLines = DB::table('order_items')->where('order_id', $orderId)->orderBy('position')->get()->all();
                 foreach ($oldLines as $line) {
                     $oldUnits[$line->product_id][$line->unit] = (int) $line->unit_price;
                     $oldTotals[$line->product_id][$line->unit][$line->quantity.'@'.$line->unit_price] = (int) $line->line_total;
+                    $oldSnapshots[$line->product_id][$line->unit][$line->quantity.'@'.$line->unit_price] = [$line->product_name, $line->product_sku];
                 }
             }
             $catalog = [];
@@ -665,9 +689,11 @@ class OrderDeskController extends Controller
                     ? (int) ($unit->customer_price ?? $unit->price)
                     : $this->cents($line['unit_price'], $oldUnits[$p][$u] ?? null);
                 // An unchanged line keeps its stored total, so re-saving never re-rounds it.
-                $line['line_total'] = $oldTotals[$p][$u][$line['quantity'].'@'.$line['unit_price']] ?? Money::lineTotal($line['quantity'], $line['unit_price']);
-                $line['product_name'] = $product->name;
-                $line['product_sku'] = $product->sku;
+                $same = $line['quantity'].'@'.$line['unit_price'];
+                $line['line_total'] = $oldTotals[$p][$u][$same] ?? Money::lineTotal($line['quantity'], $line['unit_price']);
+                // Unchanged lines keep the name and code they were saved (and maybe invoiced) with;
+                // new or changed lines take the current product values.
+                [$line['product_name'], $line['product_sku']] = $oldSnapshots[$p][$u][$same] ?? [$product->name, $product->sku];
                 abort_if($line['line_total'] > Money::maxTotal(), 422, __('Total is too large. A line or order total can be at most :max.', ['max' => Money::format(Money::maxTotal())]));
                 $line['position'] = $position;
                 $total += $line['line_total'];
@@ -705,6 +731,44 @@ class OrderDeskController extends Controller
     public function cancelOrder(Request $request, string $id)
     {
         return response()->json($this->changeOrderStatus($request, $this->positiveId($id, status: 422), 'cancelled'));
+    }
+
+    /**
+     * Voids an issued invoice: the order becomes cancelled, keeps its invoice number
+     * (numbers are never reused) and stops counting in balances and statements.
+     * Payments must be voided first, so a hotel's money is never silently dropped.
+     */
+    public function voidInvoice(Request $request, string $id)
+    {
+        $orderId = $this->positiveId($id, status: 422);
+        $input = $this->input($request);
+        $reason = $this->field($input['reason'] ?? null, 'Reason', 255, true);
+        $userId = (int) $request->user()->id;
+
+        return response()->json(DB::transaction(function () use ($input, $orderId, $reason, $userId) {
+            $order = DB::table('orders')->where('id', $orderId)->lockForUpdate()->first() ?? abort(404, __('Order not found.'));
+            abort_unless($order->status === 'invoiced', 409, __('Only issued invoices can be voided.'));
+            $this->expectRevision($input, $order, required: true);
+            abort_if(DB::table('invoice_payments')->where('order_id', $orderId)->whereNull('voided_at')->exists(), 409,
+                __('This invoice has payments. Void the payments first, then void the invoice.'));
+            $at = now('UTC')->toDateTimeString();
+            DB::table('orders')->where('id', $orderId)->update([
+                'status' => 'cancelled', 'voided_at' => $at, 'voided_by' => $userId, 'void_reason' => $reason,
+                'updated_at' => $at, 'updated_by' => $userId, 'revision' => (int) $order->revision + 1,
+            ]);
+            $this->orderEvent($orderId, $userId, 'voided', $at, ['reason' => $reason, 'invoiceNumber' => $order->invoice_number]);
+
+            return $this->order($orderId);
+        }, 3));
+    }
+
+    /** History entry for payment changes (recorded / voided), written by PaymentController. */
+    public static function paymentEvent(int $order, int $user, string $action, string $at, array $details): void
+    {
+        DB::table('order_events')->insert([
+            'order_id' => $order, 'user_id' => $user, 'action' => $action, 'happened_at' => $at,
+            'details' => json_encode($details, JSON_UNESCAPED_UNICODE),
+        ]);
     }
 
     private function changeOrderStatus(Request $request, int $id, string $status): array
