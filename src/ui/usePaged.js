@@ -85,6 +85,19 @@ export function usePaged(fetchPage, { urlSync = true, filters = null, key = 'id'
       hasMore.value = rows.length > 0 && nextOffset < total.value
       extra.value = data ?? {}
       loaded.value = true
+      // End of an appended list with fewer rows than the total: rows were added at the top
+      // while scrolling (newest first), which shifted the offsets. Fetch the head once and
+      // put the new rows in front, so the counter and the list agree again.
+      if (append && !hasMore.value && items.value.length < total.value) {
+        const head = await fetchPage({ limit: Math.min(100, total.value - items.value.length + MOBILE_PAGE), offset: 0 })
+        if (id !== request) return
+        const seen = new Set(items.value.map(r => r[key]))
+        const fresh = (head?.items ?? []).filter(r => !seen.has(r[key]))
+        items.value = [...fresh, ...items.value]
+        total.value = Number(head?.total ?? total.value)
+        nextOffset = items.value.length
+        hasMore.value = items.value.length < total.value
+      }
       // A page past the end (?page=99, or rows deleted meanwhile): go to the last page.
       if (!append && !rows.length && total.value > 0 && offset >= total.value && limit === per.value) {
         page.value = Math.max(1, Math.ceil(total.value / per.value))
