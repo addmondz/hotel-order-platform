@@ -725,3 +725,17 @@ td.amount { text-align: right; }
 .history-changes dd { margin: 0; overflow-wrap: anywhere; }
 .history-changes .before { text-decoration: line-through; color: var(--muted); }
 @media print { .revised-note { color: #000; } }
+
+/* Order detail actions: desktop uses the header group (Edit · Share · Print/Generate); phones use this group. */
+.order-actions { display: none; }
+/* When the title and the group don't fit on one line (narrow desktop/tablet), the group moves under the title. */
+.page-head { flex-wrap: wrap; }
+.page-actions { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; min-width: 0; }
+@media (max-width: 639.98px) {
+  .order-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0 16px 14px; }
+  .order-actions > .wide, .order-actions > :only-child { grid-column: 1 / -1; }
+  .order-actions > button { min-width: 0; padding-left: 8px; padding-right: 8px; gap: 6px; white-space: nowrap; }
+}
+@media (min-width: 640px) and (max-width: 1099.98px) {
+  .page-actions > button { min-height: 44px; padding: 0 14px; font-size: 14px; gap: 6px; }
+}

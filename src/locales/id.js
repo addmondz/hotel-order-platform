@@ -424,4 +424,5 @@ export default {
   'Created': 'Dibuat',
   'Edited': 'Diubah',
   'Invoice issued': 'Faktur diterbitkan',
+  'Order actions': 'Tindakan pesanan',
 }

@@ -705,6 +705,12 @@ async function currencyChanged() {
         </div>
         <div class="page-actions">
           <button v-if="createAction" class="primary desktop-only" :disabled="busy" type="button" @click="createAction.run()"><Icon name="plus" /> {{ createAction.label }}</button>
+          <!-- Order detail (desktop): Edit, Share/export, then the primary action (Generate invoice or Print invoice). -->
+          <template v-if="savedOrder">
+            <button v-if="canEditOrder" class="secondary desktop-only" type="button" :disabled="busy" @click="editOrder"><Icon name="edit" /> {{ t('Edit order') }}</button>
+            <button class="secondary desktop-only" type="button" @click="shareSheet?.open()"><Icon name="share" /> {{ t('Share order') }}</button>
+            <button v-if="savedOrder.status === 'open'" class="primary desktop-only" type="button" :disabled="busy" @click="askMoveOrder('invoice')"><Icon name="file" /> {{ t('Generate invoice') }}</button>
+          </template>
           <button v-if="savedOrder?.status === 'invoiced'" class="primary desktop-only" type="button" @click="printInvoice"><Icon name="print" /> {{ t('Print invoice') }}</button>
         </div>
       </header>
@@ -834,11 +840,13 @@ async function currencyChanged() {
           <p v-if="savedOrder.notes && savedOrder.status !== 'invoiced'" class="document-notes"><strong>{{ t('Notes') }}</strong><br>{{ savedOrder.notes }}</p>
         </section>
         <p v-if="savedOrder.status === 'cancelled'" class="lock-note no-print" role="note"><Icon name="alert" :size="18" /><span>{{ t('Cancelled orders can’t be edited or invoiced.') }}</span></p>
-        <div v-if="canEditOrder" class="detail-actions no-print">
-          <button v-if="savedOrder.status === 'open'" class="primary block" type="button" :disabled="busy" @click="askMoveOrder('invoice')"><Icon name="file" /> {{ t('Generate invoice') }}</button>
-          <button class="secondary block" type="button" :disabled="busy" @click="editOrder"><Icon name="edit" /> {{ t('Edit order') }}</button>
+        <!-- Order actions (phones): one group, same order as the desktop header; the primary action takes the full width. -->
+        <div class="order-actions no-print" role="group" :aria-label="t('Order actions')">
+          <button v-if="canEditOrder" class="secondary block" type="button" :disabled="busy" @click="editOrder"><Icon name="edit" /> {{ t('Edit order') }}</button>
+          <button class="secondary block" type="button" @click="shareSheet?.open()"><Icon name="share" /> {{ t('Share order') }}</button>
+          <button v-if="savedOrder.status === 'open'" class="primary block wide" type="button" :disabled="busy" @click="askMoveOrder('invoice')"><Icon name="file" /> {{ t('Generate invoice') }}</button>
+          <button v-if="savedOrder.status === 'invoiced'" class="primary block wide" type="button" @click="printInvoice"><Icon name="print" /> {{ t('Print invoice') }}</button>
         </div>
-        <div class="share-block no-print"><button class="secondary block" type="button" @click="shareSheet?.open()"><Icon name="share" /> {{ t('Share order') }}</button></div>
         <ShareOrder ref="shareSheet" :order="savedOrder" />
         <InvoicePayments v-if="savedOrder.status === 'invoiced'" :key="savedOrder.id + ':' + savedOrder.revision" :order-id="savedOrder.id" @sign-in-needed="sessionEnded" @changed="paymentsChanged" />
         <section v-if="savedOrder.createdBy" class="panel activity-summary no-print" :aria-label="t('Staff activity')">
