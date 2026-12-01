@@ -24,7 +24,7 @@ class OrderEditAfterInvoiceTest extends TestCase
         $order = $this->postJson('/api/orders', ['customerId' => $hotel, 'items' => [$line]])->assertCreated()->json();
         $this->assertSame(85000, $order['total']);
         $invoiced = $this->post("/api/orders/{$order['id']}/invoice", [], ['Accept' => 'application/json'])->assertOk()->json();
-        $today = now('Asia/Kuala_Lumpur')->toDateString();
+        $today = now('Asia/Jakarta')->toDateString();
 
         // Unpaid invoice: change quantity, price, lines, customer and notes.
         $edited = $this->putJson("/api/orders/{$order['id']}", [
@@ -225,7 +225,7 @@ class OrderEditAfterInvoiceTest extends TestCase
         $order = $this->postJson('/api/orders', ['customerId' => $hotel, 'items' => [['productId' => $big['id'], 'unit' => 'unit', 'quantity' => 12]]])->assertCreated()->json();
         $this->assertSame(11_999_999_988, $order['total']);
         $this->post("/api/orders/{$order['id']}/invoice", [], ['Accept' => 'application/json'])->assertOk();
-        $this->postJson("/api/orders/{$order['id']}/payments", ['amount' => '2500000', 'paidOn' => now('Asia/Kuala_Lumpur')->toDateString()])->assertCreated();
+        $this->postJson("/api/orders/{$order['id']}/payments", ['amount' => '2500000', 'paidOn' => now('Asia/Jakarta')->toDateString()])->assertCreated();
         $before = $this->moneySnapshot();
 
         // IDR -> MYR: Rp 999.999.999 shows as RM 999,999,999.00 and is still saveable, nothing rescaled.
@@ -253,7 +253,7 @@ class OrderEditAfterInvoiceTest extends TestCase
         $order = $this->postJson('/api/orders', ['customerId' => $hotel, 'items' => [['productId' => $product, 'unit' => 'pcs', 'quantity' => 3]]])->assertCreated()->json();
         $this->assertSame(31.5, $order['total']);
         $this->post("/api/orders/{$order['id']}/invoice", [], ['Accept' => 'application/json'])->assertOk();
-        $this->postJson("/api/orders/{$order['id']}/payments", ['amount' => '31.50', 'paidOn' => now('Asia/Kuala_Lumpur')->toDateString()])->assertCreated()
+        $this->postJson("/api/orders/{$order['id']}/payments", ['amount' => '31.50', 'paidOn' => now('Asia/Jakarta')->toDateString()])->assertCreated()
             ->assertJsonPath('status', 'paid');
         $before = $this->moneySnapshot();
 

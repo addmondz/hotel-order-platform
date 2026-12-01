@@ -82,6 +82,7 @@ class HotelPortalTest extends TestCase
         $first = $this->hotel('First Hotel');
         $other = $this->hotel('Other Hotel');
         $owner = $this->user('hotel-owner', $first);
+        DB::table('settings')->updateOrInsert(['key' => 'timezone'], ['value' => 'Asia/Kuala_Lumpur']);
 
         $oldInvoice = $this->invoice($staff, $first, 'OLD', '2026-10-31 15:59:59', 10020);
         $novInvoice = $this->invoice($staff, $first, 'NOV', '2026-10-31 16:00:00', 8010);

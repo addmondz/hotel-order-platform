@@ -48,13 +48,21 @@ class DemoSeederTest extends TestCase
 
         foreach (DB::table('customers')->get() as $customer) {
             $this->assertStringStartsWith('+62 ', $customer->phone);
+            $this->assertSame(sprintf('PLG-%04d', $customer->id), $customer->code);
+            $this->assertNotEmpty($customer->address);
         }
+        foreach (DB::table('products')->get() as $product) {
+            $this->assertMatchesRegularExpression('/^[A-Z]\d{4}$/', $product->sku);
+            $this->assertSame(mb_strtoupper(mb_substr($product->name, 0, 1)), $product->sku[0]);
+        }
+        $this->assertFalse(DB::table('order_items')->whereNull('product_sku')->exists());
+        $this->assertFalse(DB::table('orders')->whereNull('customer_code')->exists());
         foreach (DB::table('product_units')->get() as $unit) {
             $this->assertSame(0, $unit->price % 50000, 'Prices are whole rupiah (stored in hundredths), rounded to Rp 500.');
             $this->assertGreaterThanOrEqual(1500000, $unit->price);
         }
         $towel = DB::table('product_units')->join('products', 'products.id', '=', 'product_units.product_id')
-            ->where('products.sku', 'HDK-MANDI-70')->where('unit', 'pcs')->value('price');
+            ->where('products.sku', 'H0001')->where('unit', 'pcs')->value('price');
         $this->assertTrue($towel >= 2500000 && $towel <= 8500000);
 
         $this->actingAs($owner);
@@ -137,7 +145,7 @@ class DemoSeederTest extends TestCase
 
         $customer = DB::table('customers')->where('name', 'Hotel Kenanga Jakarta')->sole();
         $this->putJson('/api/customers/'.$customer->id, ['name' => 'Nama baru', 'notes' => 'Diubah.'])->assertOk();
-        $product = DB::table('products')->where('sku', 'HDK-MANDI-70')->sole();
+        $product = DB::table('products')->where('sku', 'H0001')->sole();
         $this->putJson('/api/products/'.$product->id, [
             'name' => 'Handuk diubah', 'sku' => 'EDITED-SAMPLE',
             'units' => [['unit' => 'pcs', 'price' => 70000, 'stock' => 25], ['unit' => 'lusin', 'price' => 760000]],
@@ -158,7 +166,7 @@ class DemoSeederTest extends TestCase
         $this->seed();
         $this->actingAs(User::where('username', OwnerSeeder::EMAIL)->sole());
         $this->postJson('/api/products', [
-            'name' => 'Pemilik SKU', 'sku' => 'SMP-30ML',
+            'name' => 'Pemilik SKU', 'sku' => 'S0007',
             'units' => [['unit' => 'botol', 'price' => 9900]],
         ])->assertCreated();
         $before = $this->snapshot();
