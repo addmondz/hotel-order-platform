@@ -3,9 +3,17 @@ import { ref } from 'vue'
 // Business-wide settings from the server. Customers only read them.
 export const currency = ref('IDR')
 export const businessLanguage = ref('id')
+// Business time zone (Settings > Business): every date, "today" and the printed invoice use it.
+export const TIME_ZONES = { 'Asia/Jakarta': 'WIB', 'Asia/Makassar': 'WITA', 'Asia/Jayapura': 'WIT', 'Asia/Kuala_Lumpur': 'MYT' }
+export const timeZone = ref('Asia/Jakarta')
+export const timeZoneLabel = () => TIME_ZONES[timeZone.value] || 'WIB'
+// Seller block on the printed invoice.
+export const business = ref({ name: '', phone: '', address: '' })
 export function applySettings(data) {
   if (data?.currency === 'IDR' || data?.currency === 'MYR') currency.value = data.currency
   if (data?.language === 'id' || data?.language === 'en') businessLanguage.value = data.language
+  if (data?.timezone && TIME_ZONES[data.timezone]) timeZone.value = data.timezone
+  if (data && 'businessName' in data) business.value = { name: data.businessName || '', phone: data.businessPhone || '', address: data.businessAddress || '' }
 }
 // Decimals typed and validated: whole rupiah, ringgit with sen.
 export const moneyPlaces = () => (currency.value === 'IDR' ? 0 : 2)
