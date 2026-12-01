@@ -1,4 +1,5 @@
 <script setup>
+import { t } from './i18n'
 import { ref, watch } from 'vue'
 import { api } from './api'
 import TransactionHistory from './TransactionHistory.vue'
@@ -61,7 +62,7 @@ async function save() {
     if (request !== requestId) return
     account.value = result.account
     close()
-    notice.value = 'Customer portal login saved.'
+    notice.value = t('Customer portal login saved.')
   } catch (e) {
     if (request !== requestId) return
     if (e.status === 401) emit('sign-in-needed')
@@ -77,28 +78,28 @@ async function save() {
     <section class="panel padded" aria-labelledby="hotel-owner-access">
       <header class="section-row">
         <div>
-          <h2 id="hotel-owner-access">Customer portal access</h2>
-          <p class="hint">Optional login for this customer. They sign in on the home page.</p>
+          <h2 id="hotel-owner-access">{{ t('Customer portal access') }}</h2>
+          <p class="hint">{{ t('Optional login for this customer. They sign in on the home page.') }}</p>
         </div>
         <button v-if="!loading && !editing && !error" type="button" class="secondary" @click="edit">
-          {{ account ? 'Change login or password' : 'Create owner login' }}
+          {{ account ? t('Change login or password') : t('Create owner login') }}
         </button>
       </header>
-      <p v-if="loading" class="hint" role="status">Checking portal access…</p>
-      <p v-else-if="account && !editing" class="account-login"><span class="hint">Login:</span> <strong>{{ account.username }}</strong></p>
-      <p v-else-if="!editing && !error" class="hint">No owner login yet.</p>
+      <p v-if="loading" class="hint" role="status">{{ t('Checking portal access…') }}</p>
+      <p v-else-if="account && !editing" class="account-login"><span class="hint">{{ t('Login:') }}</span> <strong>{{ account.username }}</strong></p>
+      <p v-else-if="!editing && !error" class="hint">{{ t('No owner login yet.') }}</p>
       <div v-if="error" class="alert error" role="alert">
-        {{ error }} <button v-if="!editing" class="text-button" type="button" @click="refresh(hotel.id)">Retry</button>
+        {{ error }} <button v-if="!editing" class="text-button" type="button" @click="refresh(hotel.id)">{{ t('Retry') }}</button>
       </div>
       <div v-if="notice" class="alert success" role="status">{{ notice }}</div>
       <form v-if="editing" class="stack access-form" autocomplete="off" @submit.prevent="save">
         <div class="access-fields">
-          <label>Email or username <input v-model.trim="username" maxlength="64" minlength="3" autocomplete="off" required :disabled="saving" /></label>
-          <label>{{ account ? 'New password' : 'Password' }} <input v-model="password" type="password" autocomplete="new-password" minlength="12" maxlength="72" required :disabled="saving" /><small class="hint">At least 12 characters.</small></label>
+          <label>{{ t('Email or username') }} <input v-model.trim="username" maxlength="64" minlength="3" autocomplete="off" required :disabled="saving" /></label>
+          <label>{{ account ? t('New password') : t('Password') }} <input v-model="password" type="password" autocomplete="new-password" minlength="12" maxlength="72" required :disabled="saving" /><small class="hint">{{ t('At least 12 characters.') }}</small></label>
         </div>
         <div class="actions">
-          <button class="secondary" type="button" :disabled="saving" @click="close">Cancel</button>
-          <button class="primary" type="submit" :disabled="saving">{{ saving ? 'Saving…' : 'Save login' }}</button>
+          <button class="secondary" type="button" :disabled="saving" @click="close">{{ t('Cancel') }}</button>
+          <button class="primary" type="submit" :disabled="saving">{{ saving ? t('Saving…') : t('Save login') }}</button>
         </div>
       </form>
     </section>
