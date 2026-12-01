@@ -664,6 +664,9 @@ function voidInvoice(reason) {
 // Printed invoice (NOTA): payments are fetched fresh so the note box is current.
 const notaPayments = ref({ key: '', list: [] })
 const notaKey = o => o ? o.id + ':' + o.revision + ':' + o.paidTotal : ''
+// Issued invoices print; a voided one still prints, marked BATAL (for the paper trail).
+const isPrintable = o => !!o && (o.status === 'invoiced' || (o.status === 'cancelled' && !!o.voidedAt && !!o.invoiceNumber))
+const printable = computed(() => isPrintable(savedOrder.value))
 async function loadNotaPayments(order = savedOrder.value) {
   if (order?.status !== 'invoiced') return []
   const data = await api('/orders/' + order.id + '/payments')
@@ -671,13 +674,13 @@ async function loadNotaPayments(order = savedOrder.value) {
   return notaPayments.value.list
 }
 const notaSource = (payments = notaPayments.value.list) => ({ doc: { ...savedOrder.value, payments }, printedBy: session.value?.username })
-watch(() => savedOrder.value?.status === 'invoiced' ? notaKey(savedOrder.value) : '', key => {
+watch(() => isPrintable(savedOrder.value) ? notaKey(savedOrder.value) : '', key => {
   setActiveNota(key ? () => notaSource(notaPayments.value.key === key ? notaPayments.value.list : []) : null)
   if (key) loadNotaPayments().catch(() => {})
 }, { immediate: true })
 const printing = ref(false)
 async function printInvoice(paper) {
-  if (printing.value || savedOrder.value?.status !== 'invoiced') return
+  if (printing.value || !printable.value) return
   printing.value = true
   try {
     const payments = await loadNotaPayments()
@@ -885,7 +888,7 @@ async function currencyChanged() {
         <div class="acts">
           <button v-if="hasSearch" class="icon-button" type="button" :aria-label="t('Search')" @click="focusSearch"><Icon name="search" :size="22" /></button>
           <button v-if="savedOrder" class="icon-button" type="button" :aria-label="t('Share order')" @click="shareSheet?.open()"><Icon name="share" :size="22" /></button>
-          <button v-if="savedOrder?.status === 'invoiced'" class="icon-button" type="button" :disabled="printing" :aria-label="t('Print invoice')" @click="printInvoice()"><Icon name="print" :size="22" /></button>
+          <button v-if="printable" class="icon-button" type="button" :disabled="printing" :aria-label="t('Print invoice')" @click="printInvoice()"><Icon name="print" :size="22" /></button>
         </div>
       </header>
 
@@ -905,7 +908,7 @@ async function currencyChanged() {
             <button class="secondary desktop-only" type="button" @click="shareSheet?.open()"><Icon name="share" /> {{ t('Share order') }}</button>
             <button v-if="savedOrder.status === 'open'" class="primary desktop-only" type="button" :disabled="busy" @click="askMoveOrder('invoice')"><Icon name="file" /> {{ t('Generate invoice') }}</button>
           </template>
-          <PrintButton v-if="savedOrder?.status === 'invoiced'" class="desktop-only" :busy="printing" @print="printInvoice" />
+          <PrintButton v-if="printable" class="desktop-only" :busy="printing" @print="printInvoice" />
         </div>
       </header>
       <div v-if="error && !orderSheet && !confirm" class="alert error" role="alert">{{ error }}</div>
@@ -1063,7 +1066,7 @@ async function currencyChanged() {
           <button v-if="canEditOrder" class="secondary block" type="button" :disabled="busy" @click="editOrder"><Icon name="edit" /> {{ t('Edit order') }}</button>
           <button class="secondary block" type="button" @click="shareSheet?.open()"><Icon name="share" /> {{ t('Share order') }}</button>
           <button v-if="savedOrder.status === 'open'" class="primary block wide" type="button" :disabled="busy" @click="askMoveOrder('invoice')"><Icon name="file" /> {{ t('Generate invoice') }}</button>
-          <PrintButton v-if="savedOrder.status === 'invoiced'" class="wide" block :busy="printing" @print="printInvoice" />
+          <PrintButton v-if="printable" class="wide" block :busy="printing" @print="printInvoice" />
         </div>
         <ShareOrder ref="shareSheet" :order="savedOrder" />
         <InvoicePayments v-if="savedOrder.status === 'invoiced'" :key="savedOrder.id + ':' + savedOrder.revision" :order-id="savedOrder.id" @sign-in-needed="sessionEnded" @changed="paymentsChanged" />

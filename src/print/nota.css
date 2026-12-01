@@ -55,7 +55,8 @@ html[data-paper="cf"]   #print-root .n-sheet { page: cf;   width: 225mm; height:
 #print-root .n-cust { padding-top: calc(var(--n-line) * .75); }
 #print-root .n-cust > div { overflow: hidden; }
 #print-root .n-cust .n-nm { font-weight: 400; white-space: nowrap; text-overflow: ellipsis; }
-#print-root .n-cust .n-addr { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; max-height: calc(2 * var(--n-line)); overflow-wrap: anywhere; }
+/* Plain block (no -webkit-box line clamp, which Chrome can rasterise heavier than the name): two lines, then clipped. */
+#print-root .n-cust .n-addr { display: block; max-height: calc(2 * var(--n-line)); overflow: hidden; overflow-wrap: anywhere; font-weight: 400; }
 #print-root .n-doc { text-align: right; white-space: nowrap; }
 #print-root .n-title { margin: 0; font-weight: 400; font-size: 10.5pt; line-height: var(--n-line); letter-spacing: .04em; }
 #print-root .n-page { margin: 0; }
@@ -74,7 +75,9 @@ html[data-paper="cf"]   #print-root .n-sheet { page: cf;   width: 225mm; height:
 #print-root .n-no { white-space: nowrap; text-align: right; padding-right: 1ch !important; }
 #print-root table.n-items th:first-child { text-align: left; }
 /* Codes and units wrap rather than being cut (columns are sized to the longest value up to a cap). */
-#print-root .n-code, #print-root .n-unit { white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
+#print-root .n-code { white-space: normal; overflow-wrap: anywhere; word-break: break-word; }
+/* Units stay on one line: the column fits up to 16 characters; longer ones end in … (full text in the title). */
+#print-root .n-unit { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #print-root .n-nama { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; max-height: calc(2 * var(--n-line)); overflow-wrap: anywhere; }
 #print-root .n-num.n-squeeze { font-size: 7.5pt; letter-spacing: -.03em; }
 /* Fallback widths; renderNota sets each column from the invoice's longest value. */
@@ -98,6 +101,13 @@ html[data-paper="a4"] #print-root .n-frow2 { margin-top: 15mm; }
 #print-root .n-total b { font-weight: 400; min-width: 10ch; }
 #print-root .n-total b.n-squeeze { font-size: 7.5pt; }
 #print-root .n-who { font-style: italic; font-size: 8pt; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+
+/* Voided invoice: BATAL next to No.Faktur and a large outlined stamp across each sheet. */
+#print-root .n-rev.n-void { font-size: 8pt; letter-spacing: .04em; border-width: 1pt; }
+#print-root .n-stamp { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%) rotate(-14deg); display: flex; flex-direction: column; align-items: center;
+  padding: 1.5mm 6mm; border: 1.5pt solid #000; color: #000; opacity: .55; pointer-events: none; text-align: center; }
+#print-root .n-stamp b { font-size: 34pt; line-height: 1.05; font-weight: 600; letter-spacing: .3em; margin-right: -.3em; }
+#print-root .n-stamp span { font-size: 9pt; letter-spacing: .08em; }
 
 @media print {
   html.printing-nota, html.printing-nota body { background: #fff !important; color-scheme: light; }

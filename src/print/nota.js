@@ -20,7 +20,7 @@ export const PAGE_RULES = {
 
 const LABELS = {
   id: {
-    invoiceNo: 'No.Faktur', date: 'Tanggal', page: 'Hal', revised: 'DIREVISI', customer: 'Pelanggan:',
+    invoiceNo: 'No.Faktur', date: 'Tanggal', page: 'Hal', revised: 'DIREVISI', voided: 'BATAL', voidedOn: d => 'Dibatalkan ' + d, customer: 'Pelanggan:',
     no: 'No.', code: 'Kode', item: 'Nama Barang', qtyUnit: 'Kwantiti Satuan', price: 'Harga Net', amount: 'Jumlah',
     subtotal: 'Subtotal halaman', continued: k => 'Bersambung ke Hal : ' + k + ' …',
     prepared: 'Dibuat oleh,', delivered: 'Diserahkan oleh,', received: 'Diterima oleh,',
@@ -28,7 +28,7 @@ const LABELS = {
     sheet: (k, n) => 'Halaman ' + k + ' dari ' + n,
   },
   en: {
-    invoiceNo: 'Invoice No.', date: 'Date', page: 'Page', revised: 'REVISED', customer: 'Customer:',
+    invoiceNo: 'Invoice No.', date: 'Date', page: 'Page', revised: 'REVISED', voided: 'VOID', voidedOn: d => 'Voided ' + d, customer: 'Customer:',
     no: 'No.', code: 'Code', item: 'Item', qtyUnit: 'Quantity Unit', price: 'Net Price', amount: 'Amount',
     subtotal: 'Page subtotal', continued: k => 'Continued on page ' + k + ' …',
     prepared: 'Prepared by,', delivered: 'Delivered by,', received: 'Received by,',
@@ -84,12 +84,14 @@ export function renderNota(root, doc, opts) {
   const items = doc.items || []
   const total = Number(doc.total ?? 0)
   const two = k => String(k).padStart(2, '0')
+  // A voided invoice (status cancelled, voidedAt set) prints with a BATAL mark on every sheet.
+  const voided = !!doc.voidedAt
 
   // Seller, invoice number and date on the left; the customer in the middle; NOTA and Hal on the right.
   function header() {
     const meta = el('dl', { class: 'n-meta' })
     const row = (dt, kids) => meta.append(el('dt', { text: dt }), el('dd', {}, ...kids))
-    row(L.invoiceNo, [doc.invoiceNumber || '-', doc.revisedAt ? el('span', { class: 'n-rev', text: L.revised }) : null])
+    row(L.invoiceNo, [doc.invoiceNumber || '-', voided ? el('span', { class: 'n-rev n-void', text: L.voided }) : doc.revisedAt ? el('span', { class: 'n-rev', text: L.revised }) : null])
     row(L.date, [f.dmy(doc.issuedAt)])
     const hal = el('span', { class: 'n-hal', text: '01' })
     const customer = [doc.customerCode, doc.customerName].filter(Boolean).join('-')
@@ -109,7 +111,7 @@ export function renderNota(root, doc, opts) {
   }
   // Column widths in characters (the font is monospace), from the longest value on the whole
   // invoice so every page lines up. Codes longer than CODE_MAX wrap instead of being cut.
-  const CODE_MAX = 20, UNIT_MAX = 10
+  const CODE_MAX = 20, UNIT_MAX = 16
   const longest = (vals, min = 0) => vals.reduce((m, v) => Math.max(m, String(v ?? '').length), min)
   const widths = (() => {
     const no = longest([L.no, String(items.length)])
@@ -141,7 +143,7 @@ export function renderNota(root, doc, opts) {
     el('td', { class: 'n-code', text: l.productSku || '-' }),
     el('td', {}, el('div', { class: 'n-nama', text: l.productName || '' })),
     el('td', { class: 'n-num', text: f.qty(l.quantity) }),
-    el('td', { class: 'n-unit', text: l.unit || '' }),
+    el('td', { class: 'n-unit', text: l.unit || '', title: l.unit || null }),
     el('td', { class: 'n-num n-money', text: f.amt(l.unitPrice) }),
     el('td', { class: 'n-num n-money', text: f.amt(l.lineTotal) }))
   function contFooter() {
@@ -161,12 +163,13 @@ export function renderNota(root, doc, opts) {
         el('div', { class: 'n-who', text: L.printedBy + (opts.printedBy || '-') + ' ' + printedAt })))
   }
   function makeSheet(final) {
-    const s = el('section', { class: 'n-sheet' })
+    const s = el('section', { class: 'n-sheet' + (voided ? ' n-voided' : '') })
     const { head, hal } = header()
     const t = itemsTable()
     const body = el('div', { class: 'n-body' }, t)
     const foot = final ? finalFooter() : contFooter()
     s.append(head, body, foot)
+    if (voided) s.append(el('div', { class: 'n-stamp', 'aria-hidden': 'true' }, el('b', { text: L.voided }), el('span', { text: L.voidedOn(f.dmy(doc.voidedAt)) })))
     return Object.assign(s, { _t: t, _body: body, _foot: foot, _hal: hal })
   }
   const fits = s => s._t.offsetHeight <= s._body.clientHeight + 0.5
