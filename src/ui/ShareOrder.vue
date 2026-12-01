@@ -3,16 +3,16 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import Icon from '../Icon.vue'
 import Sheet from './Sheet.vue'
 import { orderCode } from '../format'
-import { orderShareText, waLink, waPhone } from '../share'
+import { t } from '../i18n'
+import { orderShareText, waLink } from '../share'
 
-// Share sheet for one order. WhatsApp first; "More…" uses the system share sheet or copies.
-const props = defineProps({ order: Object, from: String, allowCustomer: Boolean })
+// Share sheet for one order: WhatsApp first; "More…" uses the system share sheet or copies.
+const props = defineProps({ order: Object })
 const open = ref(false)
 const toast = ref('')
 let toastTimer = null
-const text = computed(() => props.order ? orderShareText(props.order, { from: props.from }) : '')
-const phone = computed(() => props.allowCustomer ? waPhone(props.order?.customerPhone) : null)
-const title = computed(() => props.order ? 'Order ' + orderCode(props.order.id) : 'Order')
+const text = computed(() => props.order ? orderShareText(props.order) : '')
+const title = computed(() => t('Order {code}', { code: props.order ? orderCode(props.order.id) : '' }))
 
 function show(message) {
   toast.value = message
@@ -37,7 +37,7 @@ async function copy() {
     try { await navigator.clipboard.writeText(text.value); ok = true } catch { ok = false }
   }
   if (!ok) { try { ok = legacyCopy() } catch { ok = false } }
-  show(ok ? 'Copied' : 'Couldn’t copy. Select the text above and copy it.')
+  show(ok ? t('Copied') : t('Couldn’t copy. Select the text above and copy it.'))
 }
 async function more() {
   if (navigator.share) {
@@ -50,16 +50,15 @@ defineExpose({ open: () => { open.value = true } })
 </script>
 
 <template>
-  <Sheet :open="open" :title="'Share ' + title" @close="open = false">
+  <Sheet :open="open" :title="t('Share {title}', { title })" @close="open = false">
     <div class="share-body">
-      <label class="share-preview-label" for="share-preview">Message preview</label>
-      <textarea id="share-preview" class="share-preview" readonly :value="text" rows="9"></textarea>
+      <label class="share-preview-label" for="share-preview">{{ t('Message preview') }}</label>
+      <textarea id="share-preview" class="share-preview" readonly :value="text" rows="7"></textarea>
     </div>
     <template #footer>
       <div class="share-actions">
-        <a class="primary block wa" :href="waLink(text)" target="_blank" rel="noopener noreferrer" :aria-label="'Share to WhatsApp, ' + title + ' (opens WhatsApp)'"><Icon name="chat" /> Share to WhatsApp</a>
-        <a v-if="phone" class="secondary block" :href="waLink(text, phone)" target="_blank" rel="noopener noreferrer" :aria-label="'Send to customer on WhatsApp, +' + phone + ' (opens WhatsApp)'"><Icon name="send" /> Send to customer on WhatsApp</a>
-        <button class="secondary block" type="button" @click="more"><Icon name="share" /> More…<span class="sr-only"> ways to share, or copy the message</span></button>
+        <a class="primary block wa" :href="waLink(text)" target="_blank" rel="noopener noreferrer" :aria-label="t('Share to WhatsApp, {title} (opens WhatsApp)', { title })"><Icon name="chat" /> {{ t('Share to WhatsApp') }}</a>
+        <button class="secondary block" type="button" @click="more"><Icon name="share" /> {{ t('More…') }}<span class="sr-only">{{ t(' ways to share, or copy the message') }}</span></button>
       </div>
       <p class="share-toast" role="status" aria-live="polite">{{ toast }}</p>
     </template>
