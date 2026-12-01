@@ -76,7 +76,7 @@ abstract class Controller
         if (! is_string($value) || $value === '') {
             return null;
         }
-        abort_unless(preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) && checkdate((int) substr($value, 5, 2), (int) substr($value, 8, 2), (int) substr($value, 0, 4)), 400, __('Dates must use YYYY-MM-DD.'));
+        abort_unless(preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) && checkdate((int) substr($value, 5, 2), (int) substr($value, 8, 2), (int) substr($value, 0, 4)), 422, __('Dates must use YYYY-MM-DD.'));
         $local = CarbonImmutable::parse($value, BusinessTime::zone());
 
         return ($end ? $local->addDay() : $local)->utc()->toDateTimeString();
@@ -92,7 +92,7 @@ abstract class Controller
             'partial' => $query->where('orders.status', 'invoiced')->whereRaw("$paid > 0")->whereRaw("$paid < orders.total"),
             'paid' => $query->where('orders.status', 'invoiced')->whereRaw("$paid >= orders.total"),
             'all' => null,
-            default => abort(400, __('Unknown status filter.')),
+            default => abort(422, __('Unknown status filter.')),
         };
     }
 }

@@ -38,12 +38,15 @@ class PaymentController extends Controller
             'receipt' => ['nullable', 'file', 'max:5120'],
         ], [
             'paidOn.before_or_equal' => __('Payment date cannot be in the future.'),
+            'paidOn.date_format' => __('Enter the payment date as YYYY-MM-DD.'),
             'receipt.max' => __('The receipt image must not exceed 5 MB.'),
         ]);
 
         $places = Money::places();
         $raw = (string) $data['amount'];
-        if (! preg_match($places === 0 ? '/\A[0-9]{1,13}(?:\.0{1,2})?\z/' : '/\A[0-9]{1,13}(?:\.[0-9]{1,2})?\z/', $raw)) {
+        // Whole rupiah in IDR; the one exception is paying off a balance that still has sen
+        // (left from amounts entered in MYR), checked against the balance below.
+        if (! preg_match('/\A[0-9]{1,13}(?:\.[0-9]{1,2})?\z/', $raw)) {
             throw ValidationException::withMessages(['amount' => $places === 0 ? __('Enter a positive amount in whole rupiah.') : __('Enter a positive amount with up to two decimal places.')]);
         }
         [$whole, $fraction] = array_pad(explode('.', $raw, 2), 2, '');
@@ -67,11 +70,14 @@ class PaymentController extends Controller
                 abort_unless($disk->putFileAs($dir, $file, $name, 'private') === $path, 500, 'Could not save the receipt.');
             }
 
-            $summary = DB::transaction(function () use ($request, $id, $orderId, $data, $amount, $path, $mime) {
+            $summary = DB::transaction(function () use ($request, $id, $orderId, $data, $amount, $path, $mime, $places) {
                 $invoice = $this->invoice($id, lock: true);
                 $paid = (int) DB::table('invoice_payments')->where('order_id', $orderId)->sum('amount');
                 $balance = (int) $invoice->total - $paid;
                 abort_if($amount > $balance, 409, __('The payment exceeds the outstanding balance. Refresh the invoice to see the current balance.'));
+                if ($places === 0 && $amount % Money::SCALE !== 0 && $amount !== $balance) {
+                    throw ValidationException::withMessages(['amount' => __('Enter a positive amount in whole rupiah.')]);
+                }
 
                 DB::table('invoice_payments')->insert([
                     'order_id' => $orderId,

@@ -39,9 +39,10 @@ class OrderDeskController extends Controller
         return $value;
     }
 
-    private function positiveId(mixed $value, string $label = 'ID'): int
+    /** Body fields answer 400 like the other body checks; URL ids and query parameters answer 422. */
+    private function positiveId(mixed $value, string $label = 'ID', int $status = 400): int
     {
-        abort_unless((is_int($value) || is_string($value)) && preg_match('/^\d{1,15}$/D', (string) $value) && (int) $value > 0, 400, __(':label must be a positive integer.', ['label' => __($label)]));
+        abort_unless((is_int($value) || is_string($value)) && preg_match('/^\d{1,15}$/D', (string) $value) && (int) $value > 0, $status, __(':label must be a positive integer.', ['label' => __($label)]));
 
         return (int) $value;
     }
@@ -128,7 +129,7 @@ class OrderDeskController extends Controller
 
     public function updateCustomer(Request $request, string $id)
     {
-        $id = $this->positiveId($id);
+        $id = $this->positiveId($id, status: 422);
         $this->customer($id);
         $this->saveCustomer($this->customerData($this->input($request)), $id);
 
@@ -184,7 +185,7 @@ class OrderDeskController extends Controller
 
     public function updateProduct(Request $request, string $id)
     {
-        return response()->json($this->writeProduct($this->input($request), $this->positiveId($id)));
+        return response()->json($this->writeProduct($this->input($request), $this->positiveId($id, status: 422)));
     }
 
     private function writeProduct(array $input, ?int $id = null): array
@@ -255,7 +256,7 @@ class OrderDeskController extends Controller
 
     public function listPrices(Request $request)
     {
-        $customer = $this->positiveId($request->query('customerId'), 'Customer ID');
+        $customer = $this->positiveId($request->query('customerId'), 'Customer ID', 422);
         $this->customer($customer);
         $query = DB::table('customer_prices as prices')->join('product_units as units', 'units.id', '=', 'prices.product_unit_id')
             ->join('products', 'products.id', '=', 'units.product_id')
@@ -483,12 +484,12 @@ class OrderDeskController extends Controller
 
     public function showOrder(string $id)
     {
-        return response()->json($this->order($this->positiveId($id)));
+        return response()->json($this->order($this->positiveId($id, status: 422)));
     }
 
     public function orderHistory(string $id)
     {
-        $id = $this->positiveId($id);
+        $id = $this->positiveId($id, status: 422);
         $this->order($id, false);
         $events = DB::table('order_events')->join('users', 'users.id', '=', 'order_events.user_id')
             ->where('order_id', $id)->orderByDesc('order_events.id')->get(['username', 'action', 'happened_at', 'details']);
@@ -573,7 +574,7 @@ class OrderDeskController extends Controller
 
     public function updateOrder(Request $request, string $id)
     {
-        $orderId = $this->positiveId($id);
+        $orderId = $this->positiveId($id, status: 422);
         $this->assertEditable(DB::table('orders')->where('id', $orderId)->first(['status']) ?? abort(404, __('Order not found.')));
 
         return response()->json($this->writeOrder($this->input($request), (int) $request->user()->id, $orderId));
@@ -698,12 +699,12 @@ class OrderDeskController extends Controller
 
     public function invoiceOrder(Request $request, string $id)
     {
-        return response()->json($this->changeOrderStatus($request, $this->positiveId($id), 'invoiced'));
+        return response()->json($this->changeOrderStatus($request, $this->positiveId($id, status: 422), 'invoiced'));
     }
 
     public function cancelOrder(Request $request, string $id)
     {
-        return response()->json($this->changeOrderStatus($request, $this->positiveId($id), 'cancelled'));
+        return response()->json($this->changeOrderStatus($request, $this->positiveId($id, status: 422), 'cancelled'));
     }
 
     private function changeOrderStatus(Request $request, int $id, string $status): array

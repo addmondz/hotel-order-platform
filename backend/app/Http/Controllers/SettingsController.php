@@ -15,6 +15,12 @@ class SettingsController extends Controller
     /** Seller details printed on invoices: setting key => [API field, max length]. */
     private const BUSINESS = ['business_name', 'business_phone', 'business_address'];
 
+    /**
+     * Seller details from the business's own nota (Edmond's SKT reference, 1 Dec 2026), used
+     * until Settings > Business is saved. A saved value, even an empty one, always wins.
+     */
+    public const BUSINESS_DEFAULTS = ['business_name' => 'SKT', 'business_phone' => '3062424 / 082371366667', 'business_address' => ''];
+
     private const BUSINESS_FIELDS = ['businessName' => ['business_name', 'Business name', 120], 'businessPhone' => ['business_phone', 'Business phone', 80], 'businessAddress' => ['business_address', 'Business address', 300]];
 
     private function payload(): array
@@ -31,9 +37,9 @@ class SettingsController extends Controller
             'timezoneLabel' => BusinessTime::label(),
             'timezones' => BusinessTime::ZONES,
             // Seller block on the printed invoice (Settings > Business).
-            'businessName' => (string) ($values['business_name'] ?? ''),
-            'businessPhone' => (string) ($values['business_phone'] ?? ''),
-            'businessAddress' => (string) ($values['business_address'] ?? ''),
+            'businessName' => (string) ($values['business_name'] ?? self::BUSINESS_DEFAULTS['business_name']),
+            'businessPhone' => (string) ($values['business_phone'] ?? self::BUSINESS_DEFAULTS['business_phone']),
+            'businessAddress' => (string) ($values['business_address'] ?? self::BUSINESS_DEFAULTS['business_address']),
         ];
     }
 
