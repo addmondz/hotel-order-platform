@@ -4,7 +4,7 @@ import { nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import Icon from '../Icon.vue'
 
 // Bottom sheet on phones, centred dialog on wider screens.
-const props = defineProps({ open: Boolean, title: String, busy: Boolean })
+const props = defineProps({ open: Boolean, title: String, busy: Boolean, wide: Boolean })
 const emit = defineEmits(['close'])
 const id = useId()
 const panel = ref(null)
@@ -41,7 +41,7 @@ onBeforeUnmount(() => document.documentElement.classList.remove('sheet-lock'))
     <Transition name="sheet">
       <div v-if="open" class="sheet-layer" @keydown="onKey">
         <div class="scrim" @click="close"></div>
-        <section ref="panel" class="sheet" role="dialog" aria-modal="true" :aria-labelledby="id" tabindex="-1">
+        <section ref="panel" class="sheet" :class="{ wide }" role="dialog" aria-modal="true" :aria-labelledby="id" tabindex="-1">
           <div class="grab" aria-hidden="true"></div>
           <header class="sheet-head">
             <h2 :id="id">{{ title }}</h2>
