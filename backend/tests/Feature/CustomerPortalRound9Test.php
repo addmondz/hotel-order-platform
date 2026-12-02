@@ -125,7 +125,7 @@ class CustomerPortalRound9Test extends TestCase
         $created = $this->postJson("/api/orders/{$id}/packing-link")->assertCreated()->json();
         $this->app['auth']->forgetGuards();
         auth()->logout();
-        $this->getJson('/api/public/orders/'.$created['token'])->assertOk()->assertJsonPath('itemCount', 1)->assertJsonPath('items.0.sku', 'A0001');
+        $this->getJson('/api/public/orders/'.$created['token'])->assertOk()->assertJsonPath('items.0.sku', 'A0001');
         $this->get('/o/'.$created['token'])->assertHeader('X-Robots-Tag', 'noindex, nofollow, noarchive')->assertHeader('Referrer-Policy', 'no-referrer');
     }
 

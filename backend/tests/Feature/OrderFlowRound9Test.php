@@ -116,7 +116,7 @@ class OrderFlowRound9Test extends TestCase
         ]])->assertOk();
         $invoiced = $this->post("/api/orders/{$created['id']}/invoice", [], ['Accept' => 'application/json'])->assertOk()->json();
         $token = $invoiced['shareToken'];
-        $this->postJson("/api/public/orders/{$token}/items/0/pack", ['packed' => true, 'productId' => $this->product, 'unit' => 'dus'])->assertOk();
+        $this->postJson("/api/public/orders/{$token}/items/0/pack", [...$this->tickBody(true, 0), 'quantity' => 1])->assertOk();
 
         // The hotel sees the invoice amounts, then edits the order: back to pending, the changed line loses its price and tick.
         $this->actingAs($owner);
@@ -170,20 +170,25 @@ class OrderFlowRound9Test extends TestCase
 
         $page = $this->getJson("/api/public/orders/{$token}")->assertOk()->assertHeader('X-Robots-Tag', 'noindex, nofollow, noarchive')
             ->assertHeader('Referrer-Policy', 'no-referrer')
-            ->assertJsonPath('hotel', 'Hotel WTC')->assertJsonPath('status', 'pending')->assertJsonPath('items.0.quantity', 2)
+            ->assertJsonPath('hotel', 'Hotel WTC')->assertJsonPath('readOnly', false)->assertJsonPath('items.0.quantity', 2)
             ->assertJsonPath('items.0.unit', 'dus')->json();
         $raw = json_encode($page);
         foreach (['price', 'Price', 'total', 'amount', 'balance', 'paid'] as $word) {
             $this->assertStringNotContainsString($word, $raw, 'The public page never carries prices.');
         }
+        // Only what packing needs: no status, product id, dates, counts or tokens.
+        $this->assertSame(['code', 'hotel', 'items', 'readOnly'], collect(array_keys($page))->sort()->values()->all());
+        $this->assertSame(['packed', 'position', 'productName', 'quantity', 'sku', 'unit'], collect(array_keys($page['items'][0]))->sort()->values()->all());
         $this->getJson('/api/public/orders/'.$id)->assertNotFound();
         $this->getJson('/api/public/orders/zzzzzzzz')->assertNotFound();
         $this->get('/o/'.$token)->assertOk();
 
-        $tick = fn (int $pos, bool $packed, string $unit = 'dus') => $this->postJson("/api/public/orders/{$token}/items/{$pos}/pack", ['packed' => $packed, 'productId' => $this->product, 'unit' => $unit]);
+        $tick = fn (int $pos, bool $packed, ?string $unit = null) => $this->postJson("/api/public/orders/{$token}/items/{$pos}/pack", $this->tickBody($packed, $pos, $unit));
         // Pending: ticks are kept, the status stays pending.
-        $tick(0, true)->assertOk()->assertJsonPath('status', 'pending')->assertJsonPath('packedCount', 1);
-        $tick(1, true, 'botol')->assertOk()->assertJsonPath('status', 'pending')->assertJsonPath('packedCount', 2);
+        $tick(0, true)->assertOk()->assertJsonPath('items.0.packed', true);
+        $this->assertSame('pending', $this->orderStatus($id));
+        $tick(1, true)->assertOk()->assertJsonPath('items.1.packed', true);
+        $this->assertSame('pending', $this->orderStatus($id));
         $tick(1, true, 'dus')->assertStatus(409); // the line changed since the page was loaded
         $tick(9, true)->assertStatus(409);
         $this->postJson("/api/public/orders/{$token}/items/0/pack", ['packed' => 'yes'])->assertStatus(422);
@@ -193,8 +198,10 @@ class OrderFlowRound9Test extends TestCase
         $this->post("/api/orders/{$id}/invoice", [], ['Accept' => 'application/json'])->assertOk()->assertJsonPath('status', 'packed');
         $this->app['auth']->forgetGuards();
         auth()->logout();
-        $tick(1, false, 'botol')->assertOk()->assertJsonPath('status', 'invoiced');
-        $tick(1, true, 'botol')->assertOk()->assertJsonPath('status', 'packed');
+        $tick(1, false)->assertOk();
+        $this->assertSame('invoiced', $this->orderStatus($id));
+        $tick(1, true)->assertOk();
+        $this->assertSame('packed', $this->orderStatus($id));
         $history = DB::table('order_events')->where('order_id', $id)->orderBy('id')->pluck('action')->all();
         $this->assertSame(['created', 'invoiced', 'packed', 'invoiced', 'packed'], $history);
 
@@ -210,6 +217,7 @@ class OrderFlowRound9Test extends TestCase
         $this->app['auth']->forgetGuards();
         auth()->logout();
         $tick(0, false)->assertStatus(409);
+        $this->getJson("/api/public/orders/{$token}")->assertOk()->assertJsonPath('readOnly', true);
 
         $this->actingAs($this->staff);
         $refunded = $this->post("/api/orders/{$id}/refund", [], ['Accept' => 'application/json'])->assertOk()->assertJsonPath('status', 'refunded')->json();
@@ -219,6 +227,15 @@ class OrderFlowRound9Test extends TestCase
         $this->assertSame(0, $this->getJson('/api/orders/summary')->json('invoices.counts.all'));
         $this->getJson('/api/orders?limit=10&status=refunded')->assertJsonPath('total', 1);
         $this->getJson('/api/orders?limit=10&scope=invoices')->assertJsonPath('items.0.id', $refunded['id']);
+        // A refunded order's packing link is no longer active (410), and staff cannot create or rotate one.
+        $this->app['auth']->forgetGuards();
+        auth()->logout();
+        $this->getJson("/api/public/orders/{$token}")->assertStatus(410);
+        $tick(0, true)->assertStatus(410);
+        $this->actingAs($this->staff);
+        $this->postJson("/api/orders/{$id}/packing-link")->assertStatus(409);
+        $this->deleteJson("/api/orders/{$id}/packing-link?rotate=1")->assertStatus(409);
+        $this->getJson("/api/orders/{$id}/packing-link")->assertOk()->assertJsonPath('active', false)->assertJsonPath('closed', true)->assertJsonPath('token', null);
     }
 
     public function test_status_moves_only_along_the_flow(): void
@@ -287,7 +304,7 @@ class OrderFlowRound9Test extends TestCase
 
     public function test_migration_maps_old_statuses_tokens_and_email_usernames(): void
     {
-        $this->artisan('migrate:rollback', ['--step' => 1])->assertSuccessful();
+        $this->artisan('migrate:rollback', ['--step' => 2])->assertSuccessful();
         $creator = $this->staff->id;
         DB::table('users')->insert([
             ['username' => 'admin@admin.com', 'password' => Hash::make('x'), 'customer_id' => null, 'email' => null],
@@ -308,9 +325,30 @@ class OrderFlowRound9Test extends TestCase
         $status = DB::table('orders')->pluck('status', 'id');
         $this->assertSame(['pending', 'invoiced', 'partial_paid', 'completed', 'cancelled'], array_map(fn ($id) => $status[$id], array_values($ids)));
         $this->assertSame(0, DB::table('orders')->whereNull('share_token')->count());
+        // Packing links: open orders get 14 days from the migration, closed ones expire at once.
+        $expires = DB::table('orders')->pluck('share_expires_at', 'id');
+        foreach (['open', 'unpaid', 'partial'] as $kind) {
+            $this->assertGreaterThan(now('UTC')->addDays(13)->toDateTimeString(), $expires[$ids[$kind]], "$kind order link is renewed for 14 days");
+        }
+        foreach (['paid', 'cancelled'] as $kind) {
+            $this->assertLessThanOrEqual(now('UTC')->toDateTimeString(), $expires[$ids[$kind]], "$kind order link is expired");
+        }
         $this->assertSame('INV-paid', DB::table('orders')->where('id', $ids['paid'])->value('invoice_number'));
         $this->assertDatabaseHas('users', ['username' => 'admin', 'email' => 'admin@admin.com']);
         $this->assertDatabaseHas('users', ['username' => 'hotelwtc', 'email' => 'manager@hotelwtc.test', 'customer_id' => $this->hotel]);
+    }
+
+    /** Body of a tick request from the public page: it echoes the line as it was loaded. */
+    private function tickBody(bool $packed, int $position = 0, ?string $unit = null): array
+    {
+        $line = [0 => ['dus', 2], 1 => ['botol', 3]][$position] ?? ['dus', 2];
+
+        return ['packed' => $packed, 'productName' => DB::table('products')->where('id', $this->product)->value('name'), 'unit' => $unit ?? $line[0], 'quantity' => $line[1]];
+    }
+
+    private function orderStatus(int $id): string
+    {
+        return (string) DB::table('orders')->where('id', $id)->value('status');
     }
 
     private function pricedOrder(int $lines = 1): int

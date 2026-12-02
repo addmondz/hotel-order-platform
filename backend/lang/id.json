@@ -116,5 +116,8 @@
  "Use only letters, numbers, dots, underscores, or hyphens in the username.": "Nama pengguna hanya boleh berisi huruf, angka, titik, garis bawah, atau tanda hubung.",
  "Choose a valid delivery date.": "Pilih tanggal kirim yang valid.",
  "The delivery date must be between tomorrow and 90 days from today.": "Tanggal kirim harus antara besok dan 90 hari dari hari ini.",
- "Unknown status filter.": "Filter status tidak dikenal."
+ "Unknown status filter.": "Filter status tidak dikenal.",
+ "Too many requests. Try again in a minute.": "Terlalu banyak permintaan. Coba lagi sebentar lagi.",
+ "This packing link is no longer active.": "Tautan daftar kemas ini tidak aktif.",
+ "This order is closed, so it has no packing link.": "Pesanan ini sudah ditutup, jadi tidak punya tautan daftar kemas."
 }
