@@ -74,6 +74,22 @@ class PublicLinkRound9bTest extends TestCase
         $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.9'])->getJson("/api/public/orders/{$a}")->assertOk();
     }
 
+    public function test_one_token_is_also_limited_across_many_ips(): void
+    {
+        $a = $this->openOrder()['token'];
+        $this->app['auth']->forgetGuards();
+        auth()->logout();
+        // A client rotating its source IP stays under 60 per IP but not under the per-token cap.
+        $codes = [];
+        foreach (range(1, 40) as $n) {
+            foreach (range(1, 4) as $ip) {
+                $codes[] = $this->withServerVariables(['REMOTE_ADDR' => '198.51.100.'.$ip])->getJson("/api/public/orders/{$a}")->getStatusCode();
+            }
+        }
+        $this->assertSame(ThrottlePublicLink::TOKEN_LIMIT, count(array_filter($codes, fn ($c) => $c === 200)));
+        $this->assertSame(160 - ThrottlePublicLink::TOKEN_LIMIT, count(array_filter($codes, fn ($c) => $c === 429)));
+    }
+
     public function test_ticking_is_limited_more_tightly_and_needs_no_csrf_or_session(): void
     {
         $o = $this->openOrder();
