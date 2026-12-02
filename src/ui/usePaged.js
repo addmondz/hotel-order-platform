@@ -1,16 +1,17 @@
 import { onBeforeUnmount, ref, shallowRef } from 'vue'
 
 // Server-side paging for one list.
-// Phones: infinite scroll in pages of 20 (with a Load more fallback).
-// Desktop (640px and up): numbered pages of 25/50/100 rows, synced to ?page=&per=.
+// Phones: infinite scroll in pages of 10 (with a Load more fallback).
+// Desktop (640px and up): numbered pages of 10/25/50/100 rows (default 10), synced to ?page=&per=.
 // Optional `filters` ({ get, set }) keeps status/q/from/to in the URL too, so a
 // filtered list survives a reload and can be shared. Empty and 'all' values are left out.
 // Rows are de-duplicated by `key` when pages are appended (new rows arriving
 // between pages shift the offsets). The next page is asked for at the server
 // offset (rows received so far), never at the de-duplicated count, and an empty
 // page ends the list, so a shifted list can't re-request the same offset forever.
-export const PER_PAGE_OPTIONS = [25, 50, 100]
-export const MOBILE_PAGE = 20
+export const PER_PAGE_OPTIONS = [10, 25, 50, 100]
+export const DEFAULT_PER = 10
+export const MOBILE_PAGE = 10
 const desktopQuery = typeof window !== 'undefined' && window.matchMedia ? window.matchMedia('(min-width: 640px)') : null
 export const isDesktop = ref(!!desktopQuery?.matches)
 desktopQuery?.addEventListener?.('change', e => { isDesktop.value = e.matches })
@@ -23,8 +24,10 @@ export function usePaged(fetchPage, { urlSync = true, filters = null, key = 'id'
   const loaded = ref(false)
   const error = ref('')
   const page = ref(1)
-  const per = ref(25)
+  const per = ref(DEFAULT_PER)
   const hasMore = ref(false)
+  // Rows added by the last scroll load (phones), for the "10 more loaded" cue.
+  const appended = ref(0)
   let request = 0
   let active = false
   let nextOffset = 0
@@ -35,7 +38,7 @@ export function usePaged(fetchPage, { urlSync = true, filters = null, key = 'id'
     const p = Number(q.get('page'))
     const n = Number(q.get('per'))
     page.value = Number.isInteger(p) && p > 0 ? p : 1
-    per.value = PER_PAGE_OPTIONS.includes(n) ? n : 25
+    per.value = PER_PAGE_OPTIONS.includes(n) ? n : DEFAULT_PER
     if (filters) {
       const values = {}
       for (const name of Object.keys(filters.get())) {
@@ -50,7 +53,7 @@ export function usePaged(fetchPage, { urlSync = true, filters = null, key = 'id'
   function writeUrl(push = false) {
     if (!urlSync || !active) return
     const q = new URLSearchParams(window.location.search)
-    if (isDesktop.value && (page.value > 1 || per.value !== 25)) { q.set('page', String(page.value)); q.set('per', String(per.value)) }
+    if (isDesktop.value && (page.value > 1 || per.value !== DEFAULT_PER)) { q.set('page', String(page.value)); q.set('per', String(per.value)) }
     else { q.delete('page'); q.delete('per') }
     if (filters) {
       for (const [name, value] of Object.entries(filters.get())) {
@@ -76,9 +79,12 @@ export function usePaged(fetchPage, { urlSync = true, filters = null, key = 'id'
       const rows = data?.items ?? []
       if (append) {
         const seen = new Set(items.value.map(r => r[key]))
-        items.value = [...items.value, ...rows.filter(r => !seen.has(r[key]))]
+        const fresh = rows.filter(r => !seen.has(r[key]))
+        items.value = [...items.value, ...fresh]
+        appended.value = fresh.length
       } else {
         items.value = rows
+        appended.value = 0
       }
       total.value = Math.max(Number(data?.total ?? rows.length), append ? items.value.length : 0)
       nextOffset = offset + rows.length
@@ -113,7 +119,7 @@ export function usePaged(fetchPage, { urlSync = true, filters = null, key = 'id'
     }
   }
 
-  // Desktop: one page. Phone: the first 20 rows.
+  // Desktop: one page. Phone: the first 10 rows.
   function reload({ keepPage = false, push = false } = {}) {
     active = true
     if (!keepPage) page.value = 1
@@ -137,7 +143,7 @@ export function usePaged(fetchPage, { urlSync = true, filters = null, key = 'id'
     return reload({ keepPage: true, push: true })
   }
   function setPer(n) {
-    per.value = PER_PAGE_OPTIONS.includes(Number(n)) ? Number(n) : 25
+    per.value = PER_PAGE_OPTIONS.includes(Number(n)) ? Number(n) : DEFAULT_PER
     page.value = 1
     return reload({ keepPage: true, push: true })
   }
@@ -165,5 +171,5 @@ export function usePaged(fetchPage, { urlSync = true, filters = null, key = 'id'
   }
   onBeforeUnmount(() => { request++ })
 
-  return { items, total, extra, loading, loaded, error, page, per, hasMore, reload, start, more, goTo, setPer, patch, leave, resume, clear, writeUrl }
+  return { items, total, extra, loading, loaded, error, page, per, hasMore, appended, reload, start, more, goTo, setPer, patch, leave, resume, clear, writeUrl }
 }
