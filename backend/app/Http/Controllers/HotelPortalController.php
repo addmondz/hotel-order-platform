@@ -123,7 +123,7 @@ class HotelPortalController extends Controller
         return $this->json($this->find($hotelId, $orderId), 201);
     }
 
-    /** The hotel edits its order (any time until refunded or cancelled); it goes back to pending. */
+    /** The hotel edits its order while it is in OrderFlow::HOTEL_EDITABLE; it goes back to pending. */
     public function update(Request $request, string $id, OrderDeskController $writer): JsonResponse
     {
         $hotelId = $this->hotelId($request);
@@ -307,7 +307,7 @@ class HotelPortalController extends Controller
             'shippedAt' => $this->isoDate($order->shipped_at ?? null),
             'deliveryDate' => $order->delivery_date ?? null,
             'revision' => (int) $order->revision,
-            'editable' => in_array($order->status, OrderFlow::EDITABLE, true),
+            'editable' => in_array($order->status, OrderFlow::HOTEL_EDITABLE, true),
             'packedCount' => $items->whereNotNull('packed_at')->count(),
             'items' => $items->map(fn ($line) => [
                 'position' => (int) $line->position,

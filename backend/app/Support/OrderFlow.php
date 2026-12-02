@@ -28,8 +28,14 @@ class OrderFlow
     /** Packing ticks can change until the order ships. */
     public const PACKABLE = ['pending', 'invoiced', 'packed'];
 
-    /** Orders staff and hotels can still edit. */
+    /** Orders staff can still edit (hotels use HOTEL_EDITABLE). */
     public const EDITABLE = ['pending', 'invoiced', 'packed', 'shipped', 'partial_paid', 'completed'];
+
+    /**
+     * Statuses a hotel can still edit (any edit sends the order back to pending).
+     * Not editable: shipped, completed, refunded, cancelled.
+     */
+    public const HOTEL_EDITABLE = ['pending', 'invoiced', 'packed', 'partial_paid'];
 
     /** Orders that no longer need packing: their packing link stops working. */
     public const LINK_CLOSED = ['completed', 'refunded', 'cancelled'];

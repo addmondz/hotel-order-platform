@@ -665,12 +665,17 @@ class OrderDeskController extends Controller
     }
 
     /**
-     * Staff and hotels can edit an order until it is refunded or cancelled. A hotel edit
-     * sends it back to pending (staff price the changed lines and send the invoice again);
-     * a staff edit keeps the status.
+     * Staff can edit an order until it is refunded or cancelled. A hotel can edit while
+     * the status is in OrderFlow::HOTEL_EDITABLE (not shipped, completed, refunded or cancelled);
+     * a hotel edit sends it back to pending (staff re-price changed lines and send the invoice again).
      */
-    private function assertEditable(object $order): void
+    private function assertEditable(object $order, bool $byHotel = false): void
     {
+        if ($byHotel) {
+            abort_unless(in_array($order->status, OrderFlow::HOTEL_EDITABLE, true), 422, __('This order can no longer be edited.'));
+
+            return;
+        }
         abort_if($order->status === 'cancelled', 409, __('This order has been cancelled and can’t be edited.'));
         abort_unless(in_array($order->status, OrderFlow::EDITABLE, true), 409, __('Refunded orders can’t be edited.'));
     }
@@ -692,7 +697,7 @@ class OrderDeskController extends Controller
         $hotelId = $request->user()?->customer_id;
         abort_unless($hotelId, 403, 'A hotel account is required.');
         $order = DB::table('orders')->where('id', $orderId)->where('customer_id', $hotelId)->first(['status']) ?? abort(404, __('Order not found.'));
-        $this->assertEditable($order);
+        $this->assertEditable($order, byHotel: true);
         $input = $this->input($request);
         $input['customerId'] = $hotelId;
 
@@ -722,7 +727,7 @@ class OrderDeskController extends Controller
             $old = null;
             if ($orderId !== null) {
                 $old = DB::table('orders')->where('id', $orderId)->lockForUpdate()->first() ?? abort(404, 'Order not found.');
-                $this->assertEditable($old); // re-checked under the row lock
+                $this->assertEditable($old, byHotel: $byHotel); // re-checked under the row lock
                 $this->expectRevision($input, $old, required: true);
                 abort_if($old->source === 'portal' && (int) $old->customer_id !== $customerId, 409, 'A hotel-submitted order cannot be moved to a different hotel.');
                 // Payments belong to the hotel that paid them: an order with payments can't change hotel.
