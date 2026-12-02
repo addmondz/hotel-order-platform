@@ -6,7 +6,7 @@ import { printPaper, setPrintPaper } from './printNota'
 
 // Split "Print invoice" button: the main part prints on the remembered paper,
 // the chevron opens Cetak A4 / ½ halaman / continuous form (PRINT-SPEC §2.4).
-const props = defineProps({ block: Boolean, busy: Boolean })
+const props = defineProps({ block: Boolean, busy: Boolean, compact: Boolean, short: Boolean })
 const emit = defineEmits(['print'])
 const uid = useId()
 const open = ref(false)
@@ -44,9 +44,9 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside))
 </script>
 
 <template>
-  <div ref="wrap" class="print-split" :class="{ block: props.block }" @keydown.esc.stop="close()">
+  <div ref="wrap" class="print-split" :class="{ block: props.block, compact: props.compact }" @keydown.esc.stop="close()">
     <button class="primary print-split-main" type="button" :disabled="busy" @click="emit('print', printPaper)">
-      <Icon name="print" /> <span>{{ t('Print invoice') }}</span><span class="print-split-paper" aria-hidden="true">{{ short[printPaper] }}</span>
+      <Icon name="print" :size="props.compact ? 16 : 20" /> <span>{{ props.short ? t('Print') : t('Print invoice') }}</span><span v-if="!props.short" class="print-split-paper" aria-hidden="true">{{ short[printPaper] }}</span>
     </button>
     <button class="primary print-split-toggle" type="button" :disabled="busy" aria-haspopup="menu" :aria-expanded="open" :aria-controls="open ? uid + '-menu' : undefined" :aria-label="t('Choose paper')" @click="toggle">
       <Icon name="chevron" />

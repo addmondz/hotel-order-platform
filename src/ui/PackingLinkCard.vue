@@ -57,15 +57,12 @@ async function copy() { toast((await copyText(url.value)) ? t('Link copied') : t
         <div class="pl-bar" role="progressbar" :aria-valuenow="link.packed" aria-valuemin="0" :aria-valuemax="link.total" :aria-label="t('Packed items')"><span :style="{ width: percent + '%' }"></span></div>
       </div>
       <template v-if="link.active">
-        <label class="pl-field">{{ t('Link for the packing team') }}
-          <input :value="url" readonly @focus="$event.target.select()" />
-        </label>
         <p class="hint">{{ t('Anyone with the link can see the items (no prices) and tick them as packed.') }} {{ t('Valid until {date}. A new link renews it for 14 days.', { date: date(link.expiresAt) }) }}</p>
-        <div class="pl-actions">
-          <a class="primary small" :href="waLink(shareText)" target="_blank" rel="noopener noreferrer"><Icon name="chat" /> {{ t('Share to WhatsApp') }}</a>
-          <button class="secondary small" type="button" :disabled="busy" @click="copy"><Icon name="copy" /> {{ t('Copy link') }}</button>
-          <button class="secondary small" type="button" :disabled="busy" @click="rotate"><Icon name="refresh" /> {{ t('New link') }}</button>
-          <button class="danger-outline small" type="button" :disabled="busy" @click="confirmRevoke = true">{{ t('Revoke link') }}</button>
+        <div class="pl-ics" role="group" :aria-label="t('Packing list')">
+          <a class="plic wa" :href="waLink(shareText)" target="_blank" rel="noopener noreferrer" :aria-label="t('Share to WhatsApp')"><Icon name="chat" :size="22" /><span class="pl">WhatsApp</span></a>
+          <button class="plic" type="button" :disabled="busy" :aria-label="t('Copy link')" @click="copy"><Icon name="copy" :size="22" /><span class="pl">{{ t('Copy') }}</span></button>
+          <button class="plic" type="button" :disabled="busy" :aria-label="t('New link')" @click="rotate"><Icon name="refresh" :size="22" /><span class="pl">{{ t('New') }}</span></button>
+          <button class="plic danger" type="button" :disabled="busy" :aria-label="t('Revoke link')" @click="confirmRevoke = true"><Icon name="close" :size="22" /><span class="pl">{{ t('Revoke') }}</span></button>
         </div>
       </template>
       <template v-else-if="link.closed">
