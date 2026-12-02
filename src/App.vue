@@ -7,7 +7,8 @@ import HotelPortal from './HotelPortal.vue'
 import HotelAccountTools from './HotelAccountTools.vue'
 import InvoicePayments from './InvoicePayments.vue'
 import SettingsGroups from './ui/SettingsGroups.vue'
-import ShareOrder from './ui/ShareOrder.vue'
+import OrderItemsEditor from './ui/OrderItemsEditor.vue'
+import PackingLinkCard from './ui/PackingLinkCard.vue'
 import Sheet from './ui/Sheet.vue'
 import ConfirmDialog from './ui/ConfirmDialog.vue'
 import TabBar from './ui/TabBar.vue'
@@ -27,7 +28,7 @@ import { printNota, setActiveNota } from './print/printNota'
 import { isDesktop, usePaged } from './ui/usePaged'
 import { useScrolled } from './ui/useScrolled'
 import { api, collection, resource } from './api'
-import { EDITABLE, date, isBilled, money, moneyShort, orderCode, orderState, paymentState, plural, quantity, stateLabel } from './format'
+import { EDITABLE, date, day, isBilled, money, moneyShort, orderCode, orderState, paymentState, plural, quantity, stateLabel } from './format'
 import { intlLocale, locale, setLocale, t, useDefaultLocale } from './i18n'
 import { applySettings, business, businessLanguage, currency, lineMinorOf, MONEY_SCALE } from './settings'
 
@@ -80,7 +81,6 @@ const pricingCustomer = ref('')
 const pricingDraft = ref(null)
 const confirm = ref(null)
 const dateSheet = ref(false)
-const shareSheet = ref(null)
 const loginAlert = ref(null)
 const usernameInput = ref(null)
 const scrolled = useScrolled()
@@ -199,8 +199,8 @@ const dateChipLabel = computed(() => {
   return (dateFrom.value ? short(dateFrom.value) : '…') + ' – ' + (dateTo.value ? short(dateTo.value) : '…')
 })
 const hasPrice = item => item.unitPrice !== '' && item.unitPrice != null
-// An invoiced order needs every price; a pending one may be saved with blanks and priced later.
-const validLine = item => item.productId !== '' && item.unit && Number(item.quantity) > 0 && (!isBilled(orderDraft.value) || hasPrice(item))
+// Any edit sends the order back to Pending (round 9), so blank prices can always be saved.
+const validLine = item => item.productId !== '' && item.unit && Number(item.quantity) > 0
 const canSaveOrder = computed(() => !!orderDraft.value && orderDraft.value.customerId !== '' && orderDraft.value.items.length > 0 && orderDraft.value.items.every(validLine))
 const hasSearch = computed(() => !mode.value && ['orders', 'invoices', 'customers', 'products'].includes(page.value))
 function focusSearch() {
@@ -506,11 +506,21 @@ function setUnit(item) {
 function addLine() {
   orderDraft.value.items.push({ key: ++localItemId, productId: '', unit: '', quantity: 1, unitPrice: '', suggestedPrice: 0, priceSource: '' })
 }
+// "Tambah barang": a new row opens the product picker at once (SPEC §2.5).
+const itemsEditor = ref(null)
+const showItemErrors = ref(false)
+async function addItemAndPick() {
+  addLine()
+  await nextTick()
+  const item = orderDraft.value.items[orderDraft.value.items.length - 1]
+  itemsEditor.value?.pickItem(item)
+}
 function newOrder() {
   if (busy.value) return
   clearMessages()
   draftPrices = []
   orderDraft.value = { customerId: '', notes: '', items: [] }
+  showItemErrors.value = false
   orderDraftSnapshot = ''
   orderSheet.value = true
 }
@@ -553,6 +563,7 @@ function editOrder() {
       items: o.items.map(line => ({ ...line, unitPrice: line.unitPrice ?? '', key: ++localItemId, suggestedPrice: null, priceSource: '' })),
     }
     orderDraftSnapshot = JSON.stringify(draftShape(orderDraft.value))
+    showItemErrors.value = false
     orderSheet.value = true
   })
 }
@@ -573,7 +584,7 @@ function saveOrder() {
   return action(async () => {
     const d = orderDraft.value
     if (!d.items.length) throw new Error(t('Add at least one item to save the order.'))
-    if (!canSaveOrder.value) throw new Error(t('Choose a customer and complete every item before saving.'))
+    if (!canSaveOrder.value) { showItemErrors.value = true; throw new Error(t('Choose a customer and complete every item before saving.')) }
     // Moving an issued invoice to another hotel re-addresses the bill: ask first.
     const before = d.id ? orderView.value : null
     if (before && isBilled(before) && String(before.customerId) !== String(d.customerId) && !d.moveConfirmed) {
@@ -915,7 +926,6 @@ async function currencyChanged() {
         <p class="mini" aria-hidden="true">{{ pageTitle }}</p>
         <div class="acts">
           <button v-if="hasSearch" class="icon-button" type="button" :aria-label="t('Search')" @click="focusSearch"><Icon name="search" :size="22" /></button>
-          <button v-if="savedOrder" class="icon-button" type="button" :aria-label="t('Share order')" @click="shareSheet?.open()"><Icon name="share" :size="22" /></button>
           <button v-if="printable" class="icon-button" type="button" :disabled="printing" :aria-label="t('Print invoice')" @click="printInvoice()"><Icon name="print" :size="22" /></button>
         </div>
       </header>
@@ -933,7 +943,6 @@ async function currencyChanged() {
           <!-- Order detail (desktop): Edit, Share/export, then the primary action (Generate invoice or Print invoice). -->
           <template v-if="savedOrder">
             <button v-if="canEditOrder" class="secondary desktop-only" type="button" :disabled="busy" @click="editOrder"><Icon name="edit" /> {{ t('Edit order') }}</button>
-            <button class="secondary desktop-only" type="button" @click="shareSheet?.open()"><Icon name="share" /> {{ t('Share order') }}</button>
             <button v-if="savedOrder.status === 'pending'" class="primary desktop-only" type="button" :disabled="busy" @click="askMoveOrder('invoice')"><Icon name="file" /> {{ t('Send invoice') }}</button>
             <button v-if="savedOrder.status === 'invoiced' || savedOrder.status === 'packed'" class="secondary desktop-only" type="button" :disabled="busy" @click="askMoveOrder('ship')"><Icon name="arrow" /> {{ t('Mark shipped') }}</button>
           </template>
@@ -1088,18 +1097,18 @@ async function currencyChanged() {
             <div class="order-total paid-line credit-line"><span>{{ t('Overpaid') }} · {{ t('credit') }}</span><strong class="credit-text">{{ money(savedOrder.overpaid) }}</strong></div>
           </template>
           <p v-if="savedOrder.notes && !savedBilled" class="document-notes"><strong>{{ t('Notes') }}</strong><br>{{ savedOrder.notes }}</p>
+          <p v-if="savedOrder.deliveryDate" class="document-notes no-print"><strong>{{ t('Requested delivery date') }}</strong><br>{{ day(savedOrder.deliveryDate) }}</p>
         </section>
         <p v-if="savedOrder.status === 'cancelled' && savedOrder.voidedAt" class="lock-note void-banner no-print" role="note"><Icon name="alert" :size="18" /><span>{{ t('Invoice {number} was voided by {name} on {date}. Reason: {reason}', { number: savedOrder.invoiceNumber || orderCode(savedOrder.id), name: savedOrder.voidedBy || '—', date: date(savedOrder.voidedAt), reason: savedOrder.voidReason || '—' }) }}</span></p>
         <p v-else-if="savedOrder.status === 'cancelled'" class="lock-note no-print" role="note"><Icon name="alert" :size="18" /><span>{{ t('Cancelled orders can’t be edited or invoiced.') }}</span></p>
         <!-- Order actions (phones): one group, same order as the desktop header; the primary action takes the full width. -->
         <div class="order-actions no-print" role="group" :aria-label="t('Order actions')">
           <button v-if="canEditOrder" class="secondary block" type="button" :disabled="busy" @click="editOrder"><Icon name="edit" /> {{ t('Edit order') }}</button>
-          <button class="secondary block" type="button" @click="shareSheet?.open()"><Icon name="share" /> {{ t('Share order') }}</button>
           <button v-if="savedOrder.status === 'pending'" class="primary block wide" type="button" :disabled="busy" @click="askMoveOrder('invoice')"><Icon name="file" /> {{ t('Send invoice') }}</button>
           <button v-if="savedOrder.status === 'invoiced' || savedOrder.status === 'packed'" class="secondary block" type="button" :disabled="busy" @click="askMoveOrder('ship')"><Icon name="arrow" /> {{ t('Mark shipped') }}</button>
           <PrintButton v-if="printable" class="wide" block :busy="printing" @print="printInvoice" />
         </div>
-        <ShareOrder ref="shareSheet" :order="savedOrder" />
+        <PackingLinkCard :key="savedOrder.id" :order="savedOrder" @sign-in-needed="sessionEnded" />
         <InvoicePayments v-if="savedBilled" :key="savedOrder.id + ':' + savedOrder.revision" :order-id="savedOrder.id" @sign-in-needed="sessionEnded" @changed="paymentsChanged" />
         <section v-if="savedOrder.createdBy" class="panel activity-summary no-print" :aria-label="t('Staff activity')">
           <h2>{{ t('Staff activity') }}</h2>
@@ -1328,10 +1337,10 @@ async function currencyChanged() {
 
     <TabBar class="mobile-only" :tabs="tabs" :current="tabKey" :disabled="busy" :fab="createAction ? 'plus' : ''" :fab-label="createAction?.label" @select="navigate" @fab="createAction?.run()" />
 
-    <Sheet :open="orderSheet" :busy="busy" :title="orderDraft?.id ? t('Edit order') : t('New order')" @close="closeOrderSheet">
+    <Sheet :open="orderSheet" :busy="busy" wide :title="orderDraft?.id ? t('Edit order') : t('New order')" @close="closeOrderSheet">
       <form v-if="orderDraft" id="order-form" class="sheet-form" @submit.prevent="saveOrder">
         <div v-if="sheetError" class="alert error" role="alert">{{ sheetError }}</div>
-        <p v-if="isBilled(orderDraft)" class="hint invoice-edit-note">{{ t('This order is invoiced. Saving updates the invoice total, balance and payment status.') }}</p>
+        <p v-if="orderDraft.id && orderDraft.status !== 'pending'" class="alert warn invoice-edit-note" role="note">{{ t('Saving changes sends this order back to Pending. Check the prices, then send the invoice again (it keeps its number).') }}</p>
         <p v-if="isBilled(orderDraft) && orderDraft.paidTotal > 0 && orderDraft.items.length && estimatedTotal < orderDraft.paidTotal" class="alert warn" role="note">{{ t('The new total is below the {paid} already received. The difference will show as overpaid credit.', { paid: money(orderDraft.paidTotal) }) }}</p>
         <label>{{ t('Customer') }}
           <select v-model="orderDraft.customerId" :disabled="busy || orderDraft.source === 'portal' || orderDraft.paidTotal > 0" required @change="changeOrderCustomer">
@@ -1345,35 +1354,13 @@ async function currencyChanged() {
         <label>{{ t('Notes') }} <input v-model="orderDraft.notes" :placeholder="t('Delivery details or reference (optional)')" maxlength="1000" /></label>
         <div class="li-head"><span>{{ t('Items') }} <span class="cnt">{{ orderDraft.items.length }}</span></span></div>
         <div v-if="!orderDraft.items.length" class="li-empty">{{ t('No items yet. Add the first product to this order.') }}</div>
-        <div v-for="(item, i) in orderDraft.items" :key="item.key" class="line-card">
-          <div class="line-card-head"><strong>{{ t('Item {n}', { n: i + 1 }) }}</strong><button class="icon-button remove-button" type="button" :aria-label="t('Remove item {n}', { n: i + 1 })" @click="orderDraft.items.splice(i, 1)"><Icon name="trash" /></button></div>
-          <label>{{ t('Product') }}
-            <select v-model="item.productId" required @change="setProduct(item)">
-              <option value="" disabled>{{ t('Select product') }}</option>
-              <option v-for="p in products.filter(p => p.active !== false || String(p.id) === String(item.productId))" :key="p.id" :value="p.id">{{ p.name }}</option>
-            </select>
-          </label>
-          <label>{{ t('Unit') }}
-            <select v-model="item.unit" required @change="setUnit(item)">
-              <option value="" disabled>{{ t('Select unit') }}</option>
-              <option v-if="item.unit && !productFor(item.productId)?.units?.some(u => u.unit === item.unit)" :value="item.unit">{{ item.unit }}</option>
-              <option v-for="u in productFor(item.productId)?.units ?? []" :key="u.unit" :value="u.unit">{{ u.unit }}</option>
-            </select>
-            <small v-if="unitFor(item.productId, item.unit)?.stock != null" class="hint">{{ t('{n} in stock', { n: quantity(unitFor(item.productId, item.unit).stock) }) }}</small>
-          </label>
-          <label>{{ t('Quantity') }} <input v-model="item.quantity" required type="number" step="0.001" min="0.001" inputmode="decimal" /></label>
-          <label>{{ t('Unit price') }}
-            <MoneyInput v-model="item.unitPrice" />
-            <small v-if="item.productId && !hasPrice(item)" class="hint">{{ t('Type the price for this order. It is needed before Send invoice.') }}</small>
-          </label>
-          <div class="line-card-total"><span>{{ t('Line total') }}</span><strong>{{ hasPrice(item) ? money(lineAmount(item)) : '—' }}</strong></div>
-        </div>
+        <OrderItemsEditor v-if="orderDraft.items.length" ref="itemsEditor" :items="orderDraft.items" :products="products" :show-errors="showItemErrors" />
         <p v-if="!products.some(p => p.active !== false)" class="hint">{{ t('Add an active product in Products before entering an order.') }}</p>
-        <button class="secondary block" type="button" @click="addLine"><Icon name="plus" /> {{ t('Add item') }}</button>
+        <button class="secondary block add-item" type="button" @click="addItemAndPick"><Icon name="plus" /> {{ t('Add item') }}</button>
       </form>
       <template #footer>
         <div class="foot-sum"><span>{{ plural(orderDraft?.items.length || 0, 'item') }}</span><b>{{ money(estimatedTotal) }}</b></div>
-        <p v-if="orderDraft && !canSaveOrder" class="hint foot-hint">{{ orderDraft.customerId === '' ? t('Choose a customer to save.') : !orderDraft.items.length ? t('Add at least one item to save.') : (isBilled(orderDraft) ? t('Complete each item, with its price, to save.') : t('Complete each item to save.')) }}</p>
+        <p v-if="orderDraft && !canSaveOrder" class="hint foot-hint">{{ orderDraft.customerId === '' ? t('Choose a customer to save.') : !orderDraft.items.length ? t('Add at least one item to save.') : t('Complete each item to save.') }}</p>
         <button class="primary block" form="order-form" type="submit" :disabled="busy || !canSaveOrder">{{ busy ? t('Saving…') : (orderDraft?.id ? t('Save changes') : t('Save order')) }}</button>
       </template>
     </Sheet>
