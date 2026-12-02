@@ -6,7 +6,7 @@ import CartLines from './CartLines.vue'
 import { api, resource } from '../api'
 import { dateKey, dateTime, orderCode, plural, quantity } from '../format'
 import { t } from '../i18n'
-import { cart, cartCount, cartNotes, clearCart, editing, go, hotel, param, saveCart } from './store'
+import { cart, cartCount, cartNotes, cartShape, clearCart, editing, go, hotel, param, saveCart } from './store'
 
 // Keranjang → Konfirmasi (?step=confirm) → Selesai (SPEC §1.3–1.5). No prices. The cart is
 // checked against the catalog when the page opens; lines no longer offered block the order.
@@ -20,6 +20,8 @@ const deliveryDate = ref(editing.value?.deliveryDate || '')
 const removed = ref(null)
 const successTitle = ref(null)
 let undoTimer = 0
+// Editing an order: nothing to save until a line, the notes or the delivery date differs from the order as it was.
+const unchanged = computed(() => !!editing.value?.base && cartShape(deliveryDate.value) === editing.value.base)
 const unavailable = computed(() => cart.value.filter(l => l.unavailable).length)
 const today = () => dateKey(new Date())
 const shift = (key, days) => { const d = new Date(key + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10) }
@@ -54,7 +56,7 @@ function toConfirm() {
   go('/customer/cart?step=confirm')
 }
 async function submit() {
-  if (busy.value || uncertain.value || !cart.value.length || unavailable.value) return
+  if (busy.value || uncertain.value || !cart.value.length || unavailable.value || unchanged.value) return
   busy.value = true
   error.value = ''
   const body = {
@@ -94,6 +96,7 @@ function cancelEditing() { clearCart(); go('/customer/orders') }
       <h1 ref="successTitle" tabindex="-1">{{ done.edited ? t('Order updated') : t('Order sent') }}</h1>
       <p>{{ t('Order {code} was received by the supplier on {when}.', { code: orderCode(done.order.id), when: dateTime(done.order.createdAt) }) }}</p>
       <span class="badge b-partial">{{ t('Waiting for confirmation') }}</span>
+      <p>{{ t('You will see its status in Orders.') }}</p>
       <div class="acts">
         <button class="pt-btn primary block" type="button" @click="go('/customer/orders?order=' + done.order.id)">{{ t('View order') }}</button>
         <button class="pt-btn block" type="button" @click="go('/customer/catalog')">{{ t('Shop again') }}</button>
@@ -133,15 +136,17 @@ function cancelEditing() { clearCart(); go('/customer/orders') }
       </section>
       <aside class="pt-side pt-d-only">
         <div class="pt-card"><div class="pt-card-body">
-          <button class="pt-btn primary block" type="button" :disabled="busy || uncertain" @click="submit">{{ busy ? t('Sending…') : (editing ? t('Save changes') : t('Send order')) }}</button>
+          <button class="pt-btn primary block" type="button" :disabled="busy || uncertain || unchanged" @click="submit">{{ busy ? t('Sending…') : (editing ? t('Save changes') : t('Send order')) }}</button>
+          <p v-if="unchanged" class="hint">{{ t('Change something to save.') }}</p>
           <p class="hint">{{ t('Quantities are confirmed by the supplier before the invoice is issued.') }}</p>
           <button class="pt-btn block" type="button" style="margin-top:8px" @click="go('/customer/cart')">{{ t('Back to the cart') }}</button>
         </div></div>
       </aside>
     </div>
     <div class="pt-float pt-m-only">
-      <button class="pt-btn primary block" type="button" :disabled="busy || uncertain" @click="submit">{{ busy ? t('Sending…') : (editing ? t('Save changes') : t('Send order')) }}</button>
-      <p class="hint">{{ t('Quantities are confirmed by the supplier before the invoice is issued.') }}</p>
+      <button class="pt-btn primary block" type="button" :disabled="busy || uncertain || unchanged" @click="submit">{{ busy ? t('Sending…') : (editing ? t('Save changes') : t('Send order')) }}</button>
+      <p v-if="unchanged" class="hint">{{ t('Change something to save.') }}</p>
+      <p v-else class="hint">{{ t('Quantities are confirmed by the supplier before the invoice is issued.') }}</p>
     </div>
   </template>
 

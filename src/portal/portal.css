@@ -56,8 +56,9 @@
 .pt-pname { font-size: 16px; line-height: 22px; font-weight: 600; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
 .pt-pmeta { margin-top: 2px; font-size: 14px; line-height: 20px; color: var(--muted); }
 .pt-pact { display: flex; justify-content: flex-end; }
-.pt-add { display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--r-sm); background: var(--brand); color: #fff; }
+.pt-add { position: relative; display: inline-grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: var(--r-sm); background: var(--brand); color: #fff; }
 .pt-add:hover:not(:disabled) { background: var(--brand-hover); }
+.pt-add::before { content: ""; position: absolute; inset: -4px; } /* 44px touch target around the 36px button */
 :root[data-theme="dark"] .pt-add { background: #5cc2ab; color: #08201b; }
 .pt-add .lbl { display: none; }
 .pt-pgrid { display: none; }
@@ -277,6 +278,7 @@
   .pt-add:hover:not(:disabled) { background: var(--accent-soft); }
   :root[data-theme="dark"] .pt-add { background: var(--surface); color: var(--accent); }
   .pt-add .lbl { display: inline; }
+  .pt-add::before { display: none; }
   .pt-float { display: none; }
   .pt-acc { grid-template-columns: minmax(0, 1fr) 360px; align-items: start; padding: 24px 0 0; }
   .pt-acc .col { display: grid; gap: 12px; }

@@ -2,7 +2,7 @@ import { api } from '../api'
 import { orderCode } from '../format'
 import { t, tn } from '../i18n'
 import { toast } from '../ui/toast'
-import { addToCart, cart, cartNotes, editing, go, saveCart } from './store'
+import { addToCart, cart, cartNotes, cartShape, editing, go, saveCart } from './store'
 
 // "Pesan lagi": put the order's lines in the cart when the product is still offered.
 export async function orderAgain(order) {
@@ -25,7 +25,7 @@ export async function orderAgain(order) {
 export function editOrder(order) {
   cart.value = (order.items ?? []).map(l => ({ productId: l.productId, unit: l.unit, name: l.productName, sku: l.productSku || '', quantity: Number(l.quantity) }))
   cartNotes.value = order.notes || ''
-  editing.value = { id: order.id, revision: order.revision, code: orderCode(order.id), deliveryDate: order.deliveryDate || '' }
+  editing.value = { id: order.id, revision: order.revision, code: orderCode(order.id), deliveryDate: order.deliveryDate || '', base: cartShape(order.deliveryDate || '') }
   saveCart()
   go('/customer/cart')
 }

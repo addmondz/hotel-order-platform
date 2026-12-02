@@ -33,7 +33,9 @@ const VERSION = 1
 let cartKey = ''
 export const cart = ref([])
 export const cartNotes = ref('')
-export const editing = ref(null) // { id, revision, code } while an order is edited in the cart
+export const editing = ref(null) // { id, revision, code, deliveryDate, base } while an order is edited in the cart
+// What an edit is compared with: lines, notes and delivery date. "Save changes" stays off until it differs from `editing.base`.
+export const cartShape = deliveryDate => JSON.stringify({ l: cart.value.map(l => [String(l.productId), l.unit, Number(l.quantity)]), n: cartNotes.value.trim(), d: deliveryDate || '' })
 export function loadCart(userId) {
   cartKey = 'orderdesk.cart.' + userId
   try {
