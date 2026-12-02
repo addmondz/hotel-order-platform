@@ -19,3 +19,34 @@ export function orderShareText(order) {
 }
 
 export const waLink = text => 'https://wa.me/?text=' + encodeURIComponent(text)
+
+// Packing link (admin PackingLinkCard, SPEC §3.4): absolute URL for a token or path.
+export const packingUrl = path => path ? window.location.origin + path : ''
+
+// WhatsApp text for the packing link:
+//   *Daftar kemas Pesanan #0042*
+//   Hotel Kenanga Jakarta
+//   5/12 sudah dikemas
+//   https://…/o/Ab12Cd34
+export function packingShareText({ title, hotel, progress, url }) {
+  return [`*${plain(title)}*`, plain(hotel), plain(progress), url].filter(Boolean).join('\n')
+}
+
+function legacyCopy(value) {
+  // Plain-HTTP fallback (and when the clipboard API is refused).
+  const area = document.createElement('textarea')
+  area.value = value
+  area.setAttribute('readonly', '')
+  area.style.cssText = 'position:fixed;top:0;left:0;opacity:0'
+  document.body.appendChild(area)
+  area.select()
+  const ok = document.execCommand('copy')
+  area.remove()
+  return ok
+}
+export async function copyText(value) {
+  if (window.isSecureContext && navigator.clipboard?.writeText) {
+    try { await navigator.clipboard.writeText(value); return true } catch { /* fall back */ }
+  }
+  try { return legacyCopy(value) } catch { return false }
+}
