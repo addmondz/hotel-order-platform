@@ -40,7 +40,7 @@ const back = () => (window.history.state?.ptBack ? window.history.back() : go('/
       <div class="col">
         <section class="pt-card">
           <div class="pt-card-body">
-            <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start"><h1 class="pt-page-title" style="overflow-wrap:anywhere">{{ inv.invoiceNumber }}</h1><span class="badge" :class="payBadge(inv.paymentStatus)">{{ payLabel(inv.paymentStatus) }}</span></div>
+            <div class="pt-inv-head"><h1 class="pt-page-title pt-inv-no">{{ inv.invoiceNumber }}</h1><span class="badge" :class="payBadge(inv.paymentStatus)">{{ payLabel(inv.paymentStatus) }}</span></div>
             <dl class="pt-kv" style="margin-top:12px">
               <dt>{{ t('Issued') }}</dt><dd>{{ date(inv.issuedAt) }}<span v-if="inv.revisedAt" class="pt-revised">{{ t('Revised {date}', { date: date(inv.revisedAt) }) }}</span></dd>
               <dt>{{ t('Order') }}</dt><dd><a href="#" @click.prevent="go('/customer/orders?order=' + inv.id, { state: { ptBack: true } })">{{ orderCode(inv.id) }}</a></dd>
