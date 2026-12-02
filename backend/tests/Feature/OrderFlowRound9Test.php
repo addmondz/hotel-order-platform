@@ -67,13 +67,16 @@ class OrderFlowRound9Test extends TestCase
         $invoiced = $this->postJson("/api/orders/{$order['id']}/invoice", ['revision' => $priced['revision']])->assertOk()
             ->assertJsonPath('status', 'invoiced')->assertJsonPath('invoiceNumber', 'SL 202503 0001')->json();
 
-        // A staff edit of an invoiced order keeps the status and needs every price.
+        // Any staff edit of an invoiced order sends it back to pending (blank prices allowed); the number is kept.
         $this->putOrder("/api/orders/{$order['id']}", ['customerId' => $this->hotel, 'items' => [
             ['productId' => $this->product, 'unit' => 'dus', 'quantity' => 2],
-        ]])->assertStatus(422)->assertJsonValidationErrors('items');
+        ]])->assertOk()->assertJsonPath('status', 'pending')->assertJsonPath('unpricedCount', 1)->assertJsonPath('invoiceNumber', $invoiced['invoiceNumber']);
         $this->putOrder("/api/orders/{$order['id']}", ['customerId' => $this->hotel, 'items' => [
             ['productId' => $this->product, 'unit' => 'dus', 'quantity' => 2, 'unitPrice' => 50000],
-        ]])->assertOk()->assertJsonPath('status', 'invoiced')->assertJsonPath('invoiceNumber', $invoiced['invoiceNumber'])->assertJsonPath('total', 100000);
+        ]])->assertOk()->assertJsonPath('status', 'pending')->assertJsonPath('total', 100000);
+        $this->post("/api/orders/{$order['id']}/invoice", [], ['Accept' => 'application/json'])->assertOk()
+            ->assertJsonPath('status', 'invoiced')->assertJsonPath('invoiceNumber', $invoiced['invoiceNumber'])->assertJsonPath('total', 100000);
+        $this->assertSame(1, (int) DB::table('invoice_sequences')->where('period', '202503')->value('last_number'));
     }
 
     public function test_invoice_numbers_count_per_month_and_restart_each_month(): void
@@ -117,7 +120,10 @@ class OrderFlowRound9Test extends TestCase
 
         // The hotel sees the invoice amounts, then edits the order: back to pending, the changed line loses its price and tick.
         $this->actingAs($owner);
-        $mine = $this->getJson("/api/portal/orders/{$created['id']}")->assertOk()->assertJsonPath('total', 72000)->assertJsonPath('editable', true)->json();
+        $mine = $this->getJson("/api/portal/orders/{$created['id']}")->assertOk()->assertJsonMissingPath('total')->assertJsonMissingPath('items.0.unitPrice')
+            ->assertJsonPath('group', 'processing')->assertJsonPath('packedCount', 1)->assertJsonPath('editable', true)->json();
+        $this->getJson("/api/portal/invoices/{$created['id']}")->assertOk()->assertJsonPath('total', 72000)->assertJsonPath('items.0.unitPrice', 48000)
+            ->assertJsonPath('paymentStatus', 'unpaid')->assertJsonPath('balance', 72000);
         $this->putJson("/api/portal/orders/{$created['id']}", ['items' => [['productId' => $this->product, 'unit' => 'dus', 'quantity' => 1]]])
             ->assertStatus(400); // the revision is required
         $edited = $this->putJson("/api/portal/orders/{$created['id']}", ['revision' => $mine['revision'], 'notes' => 'Tambah botol', 'items' => [
@@ -162,7 +168,8 @@ class OrderFlowRound9Test extends TestCase
         $this->post('/api/logout');
         auth()->logout();
 
-        $page = $this->getJson("/api/public/orders/{$token}")->assertOk()->assertHeader('X-Robots-Tag', 'noindex, nofollow')
+        $page = $this->getJson("/api/public/orders/{$token}")->assertOk()->assertHeader('X-Robots-Tag', 'noindex, nofollow, noarchive')
+            ->assertHeader('Referrer-Policy', 'no-referrer')
             ->assertJsonPath('hotel', 'Hotel WTC')->assertJsonPath('status', 'pending')->assertJsonPath('items.0.quantity', 2)
             ->assertJsonPath('items.0.unit', 'dus')->json();
         $raw = json_encode($page);

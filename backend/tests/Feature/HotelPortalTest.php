@@ -40,8 +40,8 @@ class HotelPortalTest extends TestCase
         $this->getJson("/api/portal/catalog?customerId={$second}")
             ->assertOk()
             ->assertExactJson([
-                'hotel' => ['id' => $first, 'name' => 'First Hotel'],
-                'products' => [['id' => $product, 'name' => 'Rice', 'sku' => 'RICE', 'legacySku' => null, 'units' => [['unit' => 'kg']]]], // no prices for hotels
+                'hotel' => ['id' => $first, 'name' => 'First Hotel'], 'frequentCount' => 0,
+                'products' => [['id' => $product, 'name' => 'Rice', 'sku' => 'RICE', 'legacySku' => null, 'units' => [['unit' => 'kg']], 'frequent' => false]], // no prices for hotels
             ]);
         $result = $this->postJson('/api/portal/orders', [
             'customerId' => $second, 'status' => 'invoiced', 'source' => 'staff', 'notes' => 'Deliver to service entrance',

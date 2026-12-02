@@ -9,7 +9,10 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
-/** Staff can always edit invoiced orders; totals, balance and payment status follow the edit. */
+/**
+ * Staff can always edit invoiced orders. Round 9: any edit sends the order back to pending;
+ * the re-sent invoice keeps its number and its totals, balance and payment status follow the edit.
+ */
 class OrderEditAfterInvoiceTest extends TestCase
 {
     use RefreshDatabase;
@@ -26,11 +29,20 @@ class OrderEditAfterInvoiceTest extends TestCase
         $invoiced = $this->post("/api/orders/{$order['id']}/invoice", [], ['Accept' => 'application/json'])->assertOk()->json();
         $today = now('Asia/Jakarta')->toDateString();
 
+        $resend = function (array $body) use ($order, $invoiced) {
+            $pending = $this->putOrder("/api/orders/{$order['id']}", $body)->assertOk()->json();
+            $this->assertSame('pending', $pending['status']);
+            $this->assertSame($invoiced['invoiceNumber'], $pending['invoiceNumber']);
+
+            return $this->post("/api/orders/{$order['id']}/invoice", [], ['Accept' => 'application/json'])->assertOk()
+                ->assertJsonPath('invoiceNumber', $invoiced['invoiceNumber'])->json();
+        };
+
         // Unpaid invoice: change quantity, price, lines, customer and notes.
-        $edited = $this->putOrder("/api/orders/{$order['id']}", [
+        $edited = $resend([
             'customerId' => $other, 'notes' => 'Tambah 2 pcs', 'revision' => $invoiced['revision'],
             'items' => [['quantity' => 4] + $line, ['productId' => $product, 'unit' => 'lusin', 'quantity' => 1, 'unitPrice' => 450000]],
-        ])->assertOk()->json();
+        ]);
         $this->assertSame('invoiced', $edited['status']);
         $this->assertSame($invoiced['invoiceNumber'], $edited['invoiceNumber']);
         $this->assertSame('Villa Kemuning Bali', $edited['customerName']);
@@ -40,7 +52,7 @@ class OrderEditAfterInvoiceTest extends TestCase
 
         // Partly paid, then edited down: balance follows the new total.
         $this->postJson("/api/orders/{$order['id']}/payments", ['amount' => '200000', 'paidOn' => $today])->assertCreated();
-        $partly = $this->putOrder("/api/orders/{$order['id']}", ['customerId' => $other, 'items' => [['quantity' => 6] + $line]])->assertOk()->json();
+        $partly = $resend(['customerId' => $other, 'items' => [['quantity' => 6] + $line]]);
         $this->assertSame(255000, $partly['total']);
         $this->assertSame(200000, $partly['paidTotal']);
         $this->assertSame(55000, $partly['balance']);
@@ -50,13 +62,13 @@ class OrderEditAfterInvoiceTest extends TestCase
         // Paid in full, then edited up: it becomes partly paid again with the new balance.
         $this->postJson("/api/orders/{$order['id']}/payments", ['amount' => '55000', 'paidOn' => $today])->assertCreated();
         $this->getJson("/api/orders/{$order['id']}")->assertJsonPath('paymentStatus', 'paid')->assertJsonPath('balance', 0);
-        $up = $this->putOrder("/api/orders/{$order['id']}", ['customerId' => $other, 'items' => [['quantity' => 7] + $line]])->assertOk()->json();
+        $up = $resend(['customerId' => $other, 'items' => [['quantity' => 7] + $line]]);
         $this->assertSame(297500, $up['total']);
         $this->assertSame(42500, $up['balance']);
         $this->assertSame('partially_paid', $up['paymentStatus']);
 
         // Edited below what was paid: paid, no balance due, and the overpayment is shown as credit.
-        $down = $this->putOrder("/api/orders/{$order['id']}", ['customerId' => $other, 'items' => [['quantity' => 1] + $line]])->assertOk()->json();
+        $down = $resend(['customerId' => $other, 'items' => [['quantity' => 1] + $line]]);
         $this->assertSame(0, $down['balance']);
         $this->assertSame(212500, $down['overpaid']);
         $this->assertNotNull($down['revisedAt']);
@@ -83,7 +95,8 @@ class OrderEditAfterInvoiceTest extends TestCase
 
         // Each edit records what changed (before/after), who and when (L5).
         $history = $this->getJson("/api/orders/{$order['id']}/history")->assertOk()->json();
-        $last = $history[0];
+        $this->assertSame('invoiced', $history[0]['action']);
+        $last = $history[1];
         $this->assertSame('edited', $last['action']);
         $this->assertSame('manager', $last['username']);
         $this->assertNotNull($last['happenedAt']);

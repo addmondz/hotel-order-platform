@@ -67,7 +67,7 @@ class InvoicePrintFieldsTest extends TestCase
         $this->post("/api/orders/{$order['id']}/invoice", [], ['Accept' => 'application/json'])->assertOk();
         $this->postJson("/api/orders/{$order['id']}/payments", ['amount' => '10000', 'paidOn' => now('Asia/Jakarta')->toDateString(), 'reference' => 'BCA 123'])->assertCreated();
         $this->actingAs($owner);
-        $this->getJson("/api/portal/orders/{$order['id']}")->assertOk()->assertJsonPath('customerCode', $hotel['code'])
+        $this->getJson("/api/portal/invoices/{$order['id']}")->assertOk()->assertJsonPath('customerCode', $hotel['code'])
             ->assertJsonPath('items.0.productSku', 'B0001')->assertJsonPath('payments.0.amount', 10000)
             ->assertJsonPath('payments.0.reference', 'BCA 123')->assertJsonMissingPath('createdBy');
     }
