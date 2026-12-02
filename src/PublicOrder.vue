@@ -12,7 +12,7 @@ import { intlLocale, t } from './i18n'
 // line is ticked, and back when one is unticked.
 const token = window.location.pathname.replace(/\/+$/, '').split('/').pop()
 const order = ref(null)
-const gone = ref('')   // '' | 'invalid' (404) | 'inactive' (410: order closed or 14 days over)
+const gone = ref('')   // '' | 'invalid' (404) | 'inactive' (410) | 'limited' (429)
 const fetchedAt = ref(null)
 const loadError = ref('')
 const loading = ref(true)
@@ -58,8 +58,11 @@ async function load({ quiet = false } = {}) {
     document.title = t('Packing list') + ' · ' + next.hotel
     if (!timer) startPolling()
   } catch (e) {
-    if (e.status === 404 || e.status === 410) { gone.value = e.status === 410 ? 'inactive' : 'invalid'; order.value = null; stopPolling() }
-    else if (e.status === 429) { loadError.value = t('Too many requests. Wait a minute, then try again.'); stopPolling() }
+    if (e.status === 404 || e.status === 410 || e.status === 429) {
+      gone.value = e.status === 429 ? 'limited' : (e.status === 410 ? 'inactive' : 'invalid')
+      order.value = null
+      stopPolling()
+    }
     else if (!quiet) loadError.value = t('The packing list could not be loaded. Check your internet connection.')
   } finally {
     if (!quiet) loading.value = false
@@ -79,7 +82,7 @@ async function toggle(item, value) {
     pending.value.delete(item.position)
     pending.value = new Set(pending.value)
     item.packed = !value
-    if (e.status === 404 || e.status === 410) { gone.value = e.status === 410 ? 'inactive' : 'invalid'; order.value = null; stopPolling(); return }
+    if (e.status === 404 || e.status === 410 || e.status === 429) { gone.value = e.status === 429 ? 'limited' : (e.status === 410 ? 'inactive' : 'invalid'); order.value = null; stopPolling(); return }
     failed.value = { item, value, message: [409, 429].includes(e.status) ? e.message : '' }
     if (e.status === 409) load({ quiet: true })
   }
@@ -108,8 +111,10 @@ onBeforeUnmount(() => { stopPolling(); document.removeEventListener('visibilityc
   <div class="sh">
     <main v-if="gone" class="sh-gone">
       <span class="sh-gone-ic"><Icon name="lock" :size="34" /></span>
-      <h1>{{ gone === 'inactive' ? t('This link is not active') : t('This link is no longer valid') }}</h1>
-      <p>{{ gone === 'inactive' ? t('The order is closed or the link has expired. Ask your supplier for a new link.') : t('Ask your supplier for a new link.') }}</p>
+      <h1>{{ gone === 'invalid' ? t('This link is no longer valid') : t('This link is not active') }}</h1>
+      <p v-if="gone === 'limited'">{{ t('Too many requests, try again shortly.') }}</p>
+      <p v-else-if="gone === 'inactive'">{{ t('The order is closed or the link has expired. Ask your supplier for a new link.') }}</p>
+      <p v-else>{{ t('Ask your supplier for a new link.') }}</p>
     </main>
     <template v-else>
       <header class="sh-top">
