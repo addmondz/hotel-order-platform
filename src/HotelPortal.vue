@@ -15,8 +15,8 @@ import ListFooter from './ui/ListFooter.vue'
 import { useScrolled } from './ui/useScrolled'
 import { usePaged, isDesktop } from './ui/usePaged'
 import { api, collection, resource } from './api'
-import { date, money, orderCode, orderState, plural, quantity, stateLabel } from './format'
-import { business, lineMinorOf, MONEY_SCALE } from './settings'
+import { date, isBilled, money, orderCode, orderState, plural, quantity, stateLabel } from './format'
+import { business } from './settings'
 import PrintButton from './print/PrintButton.vue'
 import { printNota, setActiveNota } from './print/printNota'
 import { t } from './i18n'
@@ -93,10 +93,11 @@ const tabs = computed(() => [
   { key: 'account', label: t('Account'), avatar: initial.value },
 ])
 const title = computed(() => details.value ? (details.value.invoiceNumber || t('Order {code}', { code: orderCode(details.value.id) })) : pages.value[tab.value].name)
-// Amounts are worked out in hundredths, rounded like the server.
-const lineMinor = row => lineMinorOf(row.price, row.quantity)
-const lineTotal = row => lineMinor(row) / MONEY_SCALE
-const estimate = computed(() => cart.value.reduce((total, line) => total + lineMinor(line), 0) / MONEY_SCALE)
+// Hotels never see catalog prices (round 9): the supplier types the prices on the invoice.
+// An order being edited from My orders goes back to the cart; saving it sends it back to Pending.
+const editing = ref(null)
+const priceText = v => v == null || v === '' ? '—' : money(v)
+const detailBilled = computed(() => isBilled(details.value))
 const controlsBusy = computed(() => props.busy || pending.value)
 const shareSheet = ref(null)
 const detailState = computed(() => orderState(details.value))
@@ -124,7 +125,6 @@ async function loadLookup() {
   for (const row of cart.value) {
     const unit = (data.products ?? []).find(p => p.id === row.productId)?.units.find(u => u.unit === row.unit)
     row.unavailable = !unit
-    if (unit) row.price = unit.price
   }
 }
 function startTab(key) {
@@ -218,7 +218,7 @@ function addItem(product, unit) {
   if (controlsBusy.value) return
   const line = lineFor(product, unit)
   if (line) line.quantity = (Number(line.quantity) || 0) + 1
-  else cart.value.push({ productId: product.id, name: product.name, unit: unit.unit, price: unit.price, quantity: 1 })
+  else cart.value.push({ productId: product.id, name: product.name, unit: unit.unit, quantity: 1 })
 }
 function step(line, delta) {
   if (controlsBusy.value) return
@@ -231,10 +231,13 @@ function submitOrder() {
   return act(async () => {
     let submitted
     try {
-      submitted = await api('/portal/orders', 'POST', {
+      const body = {
         items: cart.value.map(({ productId, unit, quantity }) => ({ productId, unit, quantity: Number(quantity) })),
         notes: notes.value.trim(),
-      })
+      }
+      submitted = editing.value
+        ? await api('/portal/orders/' + editing.value.id, 'PUT', { ...body, revision: editing.value.revision })
+        : await api('/portal/orders', 'POST', body)
     } catch (e) {
       if (!e.status || e.status >= 500) {
         uncertain.value = true
@@ -249,21 +252,41 @@ function submitOrder() {
       }
       throw e
     }
+    const wasEditing = !!editing.value
     details.value = resource(submitted, 'order')
     cart.value = []
     notes.value = ''
+    editing.value = null
     uncertain.value = false
     listScroll = 0
     orderList.clear()
     setTab('orders')
-    notice.value = t('Order submitted. The supplier will confirm quantities before issuing the invoice.')
+    notice.value = wasEditing ? t('Order updated. It is back to Pending until the supplier re-checks the prices.') : t('Order submitted. The supplier will confirm quantities before issuing the invoice.')
     window.scrollTo(0, 0)
   })
+}
+// Edit a submitted order: its lines go into the cart; Save changes sends PUT /portal/orders/{id}.
+function editOrder() {
+  const o = details.value
+  if (!o?.editable || controlsBusy.value) return
+  cart.value = o.items.map(l => ({ productId: l.productId, name: l.productName, unit: l.unit, quantity: Number(l.quantity) }))
+  notes.value = o.notes || ''
+  editing.value = { id: o.id, revision: o.revision, code: orderCode(o.id) }
+  details.value = null
+  orderList.leave()
+  setTab('cart', true)
+  window.scrollTo(0, 0)
+  return act(loadLookup)
+}
+function stopEditing() {
+  editing.value = null
+  cart.value = []
+  notes.value = ''
 }
 // Printed invoice (NOTA); the portal payload already carries the payments.
 const notaSource = () => ({ doc: details.value, printedBy: props.session?.username })
 // A voided invoice still prints, marked BATAL.
-const printable = computed(() => !!details.value && (details.value.status === 'invoiced' || (details.value.status === 'cancelled' && !!details.value.voidedAt && !!details.value.invoiceNumber)))
+const printable = computed(() => !!details.value && !!details.value.invoiceNumber && (detailBilled.value || (details.value.status === 'cancelled' && !!details.value.voidedAt)))
 watch(() => printable.value ? details.value.id : null, id => setActiveNota(id ? notaSource : null), { immediate: true })
 function printOrder(paper) {
   if (printable.value) printNota(notaSource(), typeof paper === 'string' ? paper : undefined)
@@ -303,7 +326,8 @@ function printOrder(paper) {
           <span v-if="details" class="badge" :class="'b-' + detailState">{{ stateLabel(detailState) }}</span>
           <h1>{{ title }}</h1>
           <p v-if="details">{{ orderCode(details.id) }} · {{ date(details.createdAt) }}<span v-if="details.revisedAt" class="revised-inline"> · {{ t('Revised {date}', { date: date(details.revisedAt) }) }}</span></p>
-          <p v-else-if="tab === 'catalogue'">{{ t('Prices agreed for {hotel}.', { hotel: brandName }) }}</p>
+          <p v-else-if="tab === 'catalogue'">{{ t('Pick items and quantities for {hotel}.', { hotel: brandName }) }}</p>
+          <p v-else-if="tab === 'cart' && editing">{{ t('Editing order {code}. Saving sends it back to Pending.', { code: editing.code }) }}</p>
           <p v-else-if="tab === 'cart'">{{ t('Review quantities, then submit your order.') }}</p>
           <p v-else-if="tab === 'orders'">{{ t('Your submitted orders and issued invoices.') }}</p>
           <p v-else>{{ t('Your hotel’s invoices, payments and balance.') }}</p>
@@ -325,13 +349,12 @@ function printOrder(paper) {
         <section class="list-panel" :aria-label="t('Products')" :aria-busy="catalogList.loading.value">
           <p v-if="catalogList.loaded.value" class="list-count">{{ plural(catalogList.total.value, 'product') }}</p>
           <div v-if="!catalogList.items.value.length && catalogList.loading.value" class="skeleton" aria-hidden="true"><div v-for="n in 3" :key="n" class="sk-row"><span class="sk w60"></span><span class="sk w30"></span></div></div>
-          <TableWrap v-if="catalogList.items.value.length">
+          <TableWrap :list="catalogList" v-if="catalogList.items.value.length">
             <table class="dt t-catalog" :class="{ 'is-loading': catalogList.loading.value }" :aria-label="t('Product catalog')">
               <thead><tr>
                 <th scope="col"><span class="th-lbl">{{ t('Product') }}</span></th>
                 <th scope="col" class="c-sku wide"><span class="th-lbl">{{ t('SKU') }}</span></th>
                 <th scope="col" class="c-unit wide"><span class="th-lbl">{{ t('Unit') }}</span></th>
-                <th scope="col" class="num c-money"><span class="th-lbl">{{ t('Price') }}</span></th>
                 <th scope="col" class="num c-qty"><span class="th-lbl">{{ t('Quantity') }}</span></th>
               </tr></thead>
               <tbody>
@@ -340,7 +363,6 @@ function printOrder(paper) {
                     <td><span class="ell" :class="ui === 0 ? 'strong' : 'muted-text'" :title="product.name">{{ product.name }}</span><span class="sub not-wide" :title="[product.sku, unit.unit].filter(Boolean).join(' · ')">{{ [product.sku, unit.unit].filter(Boolean).join(' · ') }}</span></td>
                     <td class="c-sku wide"><span v-if="product.sku" class="ell mono" :title="product.sku">{{ product.sku }}</span><span v-else class="muted">—</span></td>
                     <td class="c-unit wide"><span class="ell" :title="unit.unit">{{ unit.unit }}</span></td>
-                    <td class="num c-money"><span class="money strong">{{ money(unit.price) }}</span></td>
                     <td class="num c-qty">
                       <span v-if="lineFor(product, unit)" class="stepper" role="group" :aria-label="t('Quantity of {product} ({unit})', { product: product.name, unit: unit.unit })">
                         <button type="button" :aria-label="t('Remove one {unit}', { unit: unit.unit })" :disabled="controlsBusy" @click="step(lineFor(product, unit), -1)"><Icon name="minus" :size="18" /></button>
@@ -353,14 +375,14 @@ function printOrder(paper) {
                 </template>
               </tbody>
             </table>
-            <Pager v-if="catalogList.total.value" :page="catalogList.page.value" :per="catalogList.per.value" :total="catalogList.total.value" :loading="catalogList.loading.value" :label="t('Catalog pages')" @go="catalogList.goTo" @per="catalogList.setPer" />
+            <Pager v-if="catalogList.total.value" :page="catalogList.page.value" :per="catalogList.per.value" :total="catalogList.total.value" :loading="catalogList.loading.value" :label="t('Catalog pages')" @go="catalogList.goTo" />
           </TableWrap>
           <div v-if="catalogList.items.value.length" class="list mobile-list">
             <article v-for="product in catalogList.items.value" :key="product.id" class="pcard">
               <div class="pname">{{ product.name }}</div>
               <div v-if="product.sku" class="sku">{{ product.sku }}</div>
               <div v-for="unit in product.units" :key="unit.unit" class="unit-row">
-                <span class="price">{{ money(unit.price) }} <small>/ {{ unit.unit }}</small></span>
+                <span class="price">{{ unit.unit }}</span>
                 <span v-if="lineFor(product, unit)" class="stepper" role="group" :aria-label="t('Quantity of {product} ({unit})', { product: product.name, unit: unit.unit })">
                   <button type="button" :aria-label="t('Remove one {unit}', { unit: unit.unit })" :disabled="controlsBusy" @click="step(lineFor(product, unit), -1)"><Icon name="minus" :size="18" /></button>
                   <span class="qv" aria-live="polite">{{ quantity(lineFor(product, unit).quantity) }}</span>
@@ -372,10 +394,10 @@ function printOrder(paper) {
           </div>
           <div v-else-if="catalogList.loaded.value && !catalogList.loading.value" class="empty"><div class="empty-icon"><Icon name="products" :size="34" /></div><h2>{{ search ? t('No matching products') : t('No products listed yet') }}</h2><button v-if="search" type="button" class="secondary" @click="search = ''">{{ t('Clear filters') }}</button></div>
           <div v-else-if="catalogList.error.value" class="empty"><h2>{{ t('Catalog unavailable') }}</h2><button type="button" class="secondary" :disabled="controlsBusy" @click="guard(catalogList.reload({ keepPage: true }))">{{ t('Try again') }}</button></div>
-          <ListFooter v-if="catalogList.items.value.length" :count="catalogList.items.value.length" :has-more="catalogList.hasMore.value" :total="catalogList.total.value" :loading="catalogList.loading.value" :error="catalogList.error.value" @more="catalogList.more()" />
+          <ListFooter v-if="catalogList.items.value.length" :appended="catalogList.appended.value" :count="catalogList.items.value.length" :has-more="catalogList.hasMore.value" :total="catalogList.total.value" :loading="catalogList.loading.value" :error="catalogList.error.value" @more="catalogList.more()" />
         </section>
         <button v-if="cart.length" class="cartbar" type="button" @click="navigate('cart')">
-          <span class="sum">{{ plural(cartCount, 'item') }} · {{ money(estimate) }}</span>
+          <span class="sum">{{ plural(cartCount, 'item') }}</span>
           <span class="go">{{ t('Review order') }} <Icon name="arrow" :size="18" /></span>
         </button>
       </template>
@@ -386,8 +408,8 @@ function printOrder(paper) {
           <section class="list-panel" :aria-label="t('Cart')">
             <div class="list">
               <div v-for="item in cart" :key="item.productId + ':' + item.unit" class="pcard">
-                <div class="row"><span class="pname">{{ item.name }}</span><strong class="amt">{{ money(lineTotal(item)) }}</strong></div>
-                <div class="sku">{{ money(item.price) }} / {{ item.unit }}</div>
+                <div class="row"><span class="pname">{{ item.name }}</span></div>
+                <div class="sku">{{ item.unit }}</div>
                 <div v-if="item.unavailable" class="alert error inline">{{ t('No longer offered. Remove it to submit.') }}</div>
                 <div class="unit-row">
                   <button type="button" class="text-button danger-text" :disabled="controlsBusy" @click="cart.splice(cart.indexOf(item), 1)">{{ t('Remove') }}</button>
@@ -402,10 +424,10 @@ function printOrder(paper) {
           </section>
           <section class="panel padded stack">
             <label>{{ t('Order notes (optional)') }}<textarea v-model="notes" maxlength="1000" rows="2" :disabled="controlsBusy" :placeholder="t('Delivery instructions or a purchase order reference')"></textarea></label>
-            <div class="foot-sum"><span>{{ t('Estimated total') }}</span><b>{{ money(estimate) }}</b></div>
             <p v-if="uncertain" class="hint">{{ t('After checking that this order isn’t in My orders, you can try again.') }}</p>
             <button v-if="uncertain" class="secondary block" type="button" :disabled="controlsBusy" @click="uncertain = false">{{ t('I checked My orders') }}</button>
-            <button type="submit" class="primary block" :disabled="controlsBusy || uncertain || cart.some(row => row.unavailable)">{{ pending ? t('Submitting…') : t('Submit order · {amount}', { amount: money(estimate) }) }}</button>
+            <button type="submit" class="primary block" :disabled="controlsBusy || uncertain || cart.some(row => row.unavailable)">{{ pending ? t('Submitting…') : editing ? t('Save changes') : t('Submit order') }}</button>
+            <button v-if="editing" class="secondary block" type="button" :disabled="controlsBusy" @click="stopEditing">{{ t('Cancel editing') }}</button>
             <p class="hint">{{ t('Your supplier confirms quantities before issuing the invoice.') }}</p>
           </section>
         </form>
@@ -415,7 +437,7 @@ function printOrder(paper) {
       <!-- My orders -->
       <section v-else-if="tab === 'orders' && !details" class="list-panel" :aria-label="t('My orders')" :aria-busy="orderList.loading.value">
         <div v-if="!orderList.items.value.length && orderList.loading.value" class="skeleton mobile-only" aria-hidden="true"><div v-for="n in 3" :key="n" class="sk-row"><span class="sk w60"></span><span class="sk w30"></span></div></div>
-        <TableWrap v-if="orderList.items.value.length || (isDesktop && orderList.loading.value)">
+        <TableWrap :list="orderList" v-if="orderList.items.value.length || (isDesktop && orderList.loading.value)">
           <table class="dt t-myorders" :class="{ 'is-loading': orderList.loading.value && orderList.items.value.length }" :aria-label="t('My orders')">
             <thead><tr>
               <th scope="col" class="c-flex-no"><span class="th-lbl">{{ t('Order #') }}</span></th>
@@ -435,52 +457,54 @@ function printOrder(paper) {
                 <td class="num c-items tnum">{{ plural(order.items?.length || 0, 'item') }}</td>
                 <td class="c-status"><span class="badge" :class="'b-' + orderState(order)">{{ stateLabel(orderState(order)) }}</span></td>
                 <td class="num c-money wide"><BalanceCell :order="order" /></td>
-                <td class="num c-money c-money-n"><span class="sr-only">{{ t('total') }} </span><span class="money strong">{{ money(order.total) }}</span><BalanceCell :order="order" as="sub" /></td>
+                <td class="num c-money c-money-n"><span class="sr-only">{{ t('total') }} </span><span class="money strong">{{ priceText(order.total) }}</span><BalanceCell :order="order" as="sub" /></td>
                 <td class="c-act" aria-hidden="true"><Icon name="arrow" :size="18" /></td>
               </tr>
             </tbody>
             <tbody v-else><SkeletonRows :cols="['c-flex-no', 'xwide', 'c-date', 'num', 'c-status', 'num wide', 'num', 'c-act']" /></tbody>
           </table>
-          <Pager v-if="orderList.total.value" :page="orderList.page.value" :per="orderList.per.value" :total="orderList.total.value" :loading="orderList.loading.value" :label="t('Order pages')" @go="orderList.goTo" @per="orderList.setPer" />
+          <Pager v-if="orderList.total.value" :page="orderList.page.value" :per="orderList.per.value" :total="orderList.total.value" :loading="orderList.loading.value" :label="t('Order pages')" @go="orderList.goTo" />
         </TableWrap>
         <div v-if="orderList.items.value.length" class="list mobile-list">
           <button v-for="order in orderList.items.value" :key="order.id" type="button" class="row-item" :disabled="controlsBusy" @click="selectOrder(order.id)">
             <span class="row"><span class="ono">{{ orderCode(order.id) }}<small v-if="order.invoiceNumber"> · {{ order.invoiceNumber }}</small></span><span class="badge" :class="'b-' + orderState(order)">{{ stateLabel(orderState(order)) }}</span></span>
-            <span class="row"><span class="meta">{{ date(order.createdAt) }} · {{ plural(order.items?.length || 0, 'item') }}</span><span class="right-col"><span v-if="orderState(order) === 'partial' || orderState(order) === 'invoiced'" class="due">{{ t('{amount} due', { amount: money(order.balance ?? order.total) }) }}</span><span v-else-if="Number(order.overpaid) > 0" class="due credit-text">{{ t('Overpaid {amount}', { amount: money(order.overpaid) }) }}</span><span class="amt">{{ money(order.total) }}</span></span></span>
+            <span class="row"><span class="meta">{{ date(order.createdAt) }} · {{ plural(order.items?.length || 0, 'item') }}</span><span class="right-col"><span v-if="isBilled(order) && Number(order.balance) > 0" class="due">{{ t('{amount} due', { amount: money(order.balance ?? order.total) }) }}</span><span v-else-if="Number(order.overpaid) > 0" class="due credit-text">{{ t('Overpaid {amount}', { amount: money(order.overpaid) }) }}</span><span class="amt">{{ priceText(order.total) }}</span></span></span>
           </button>
         </div>
         <div v-else-if="orderList.loaded.value && !orderList.loading.value" class="empty"><div class="empty-icon"><Icon name="orders" :size="34" /></div><h2>{{ t('No orders yet') }}</h2><p>{{ t('Place an order from the catalog to see it here.') }}</p></div>
         <div v-if="orderList.error.value && !orderList.items.value.length" class="alert error inline-retry" role="alert">{{ orderList.error.value }} <button class="text-button" type="button" @click="guard(orderList.reload({ keepPage: true }))">{{ t('Try again') }}</button></div>
-        <ListFooter v-if="orderList.items.value.length" :count="orderList.items.value.length" :has-more="orderList.hasMore.value" :total="orderList.total.value" :loading="orderList.loading.value" :error="orderList.error.value" @more="orderList.more()" />
+        <ListFooter v-if="orderList.items.value.length" :appended="orderList.appended.value" :count="orderList.items.value.length" :has-more="orderList.hasMore.value" :total="orderList.total.value" :loading="orderList.loading.value" :error="orderList.error.value" @more="orderList.more()" />
       </section>
 
       <template v-else-if="details">
-        <section class="panel document" :class="{ 'print-document': details.status === 'invoiced' }">
+        <section class="panel document" :class="{ 'print-document': detailBilled }">
           <header class="document-head"><div>
             <div class="eyebrow">{{ details.invoiceNumber ? t('INVOICE') : t('ORDER SUMMARY') }}</div><h2>{{ details.invoiceNumber || orderCode(details.id) }}</h2>
             <p>{{ details.issuedAt ? t('Issued {date}', { date: date(details.issuedAt) }) : t('Received {date}', { date: date(details.createdAt) }) }}</p>
             <p v-if="details.revisedAt" class="revised-note">{{ t('Revised {date}', { date: date(details.revisedAt) }) }}</p>
           </div><span class="badge" :class="'b-' + detailState">{{ stateLabel(detailState) }}</span></header>
           <div class="document-parties">
-            <div v-if="details.status === 'invoiced'"><span>{{ t('From') }}</span><strong>{{ sellerName }}</strong><span v-if="sellerAddress" class="seller-address">{{ sellerAddress }}</span></div>
-            <div><span>{{ details.status === 'invoiced' ? t('Bill to') : t('Hotel') }}</span><strong>{{ details.customerName }}</strong></div>
+            <div v-if="detailBilled"><span>{{ t('From') }}</span><strong>{{ sellerName }}</strong><span v-if="sellerAddress" class="seller-address">{{ sellerAddress }}</span></div>
+            <div><span>{{ detailBilled ? t('Bill to') : t('Hotel') }}</span><strong>{{ details.customerName }}</strong></div>
           </div>
           <div class="table-wrap wide-only"><table>
             <thead><tr><th>{{ t('Item') }}</th><th>{{ t('Unit') }}</th><th class="right">{{ t('Quantity') }}</th><th class="right">{{ t('Unit price') }}</th><th class="right">{{ t('Amount') }}</th></tr></thead>
-            <tbody><tr v-for="(item,i) in details.items" :key="i"><td>{{ item.productName }}</td><td>{{ item.unit }}</td><td class="right">{{ quantity(item.quantity) }}</td><td class="right amount">{{ money(item.unitPrice) }}</td><td class="right amount">{{ money(item.lineTotal) }}</td></tr></tbody>
+            <tbody><tr v-for="(item,i) in details.items" :key="i"><td>{{ item.productName }}</td><td>{{ item.unit }}</td><td class="right">{{ quantity(item.quantity) }}</td><td class="right amount">{{ priceText(item.unitPrice) }}</td><td class="right amount">{{ priceText(item.lineTotal) }}</td></tr></tbody>
           </table></div>
           <div class="lines narrow-only">
             <div class="panel-head"><span>{{ t('Items') }}</span><span>{{ details.items.length }}</span></div>
-            <div v-for="(l, i) in details.items" :key="i" class="line"><div><div class="n">{{ l.productName }}</div><div class="q">{{ quantity(l.quantity) }} × {{ money(l.unitPrice) }} / {{ l.unit }}</div></div><div class="a">{{ money(l.lineTotal) }}</div></div>
+            <div v-for="(l, i) in details.items" :key="i" class="line"><div><div class="n">{{ l.productName }}</div><div class="q">{{ quantity(l.quantity) }} {{ l.unit }}<template v-if="l.unitPrice != null"> × {{ money(l.unitPrice) }}</template></div></div><div class="a">{{ priceText(l.lineTotal) }}</div></div>
           </div>
-          <div class="order-total"><span>{{ t('Total') }}</span><strong>{{ money(details.total) }}</strong></div>
-          <div v-if="details.status === 'invoiced' && Number(details.overpaid) > 0" class="order-total paid-line"><span>{{ t('Received') }}</span><strong>{{ money(details.paidTotal) }}</strong></div>
-          <div v-if="details.status === 'invoiced' && Number(details.overpaid) > 0" class="order-total paid-line credit-line"><span>{{ t('Overpaid') }} · {{ t('credit') }}</span><strong class="credit-text">{{ money(details.overpaid) }}</strong></div>
-          <div v-else-if="details.status === 'invoiced' && details.balance != null" class="order-total paid-line"><span>{{ details.balance > 0 ? t('Balance due') : t('Paid in full') }}</span><strong :class="{ 'due-text': details.balance > 0 }">{{ money(details.balance) }}</strong></div>
+          <div v-if="details.total != null" class="order-total"><span>{{ t('Total') }}</span><strong>{{ money(details.total) }}</strong></div>
+          <p v-else class="hint">{{ t('Your supplier adds the prices when the invoice is sent.') }}</p>
+          <div v-if="detailBilled && Number(details.overpaid) > 0" class="order-total paid-line"><span>{{ t('Received') }}</span><strong>{{ money(details.paidTotal) }}</strong></div>
+          <div v-if="detailBilled && Number(details.overpaid) > 0" class="order-total paid-line credit-line"><span>{{ t('Overpaid') }} · {{ t('credit') }}</span><strong class="credit-text">{{ money(details.overpaid) }}</strong></div>
+          <div v-else-if="detailBilled && details.balance != null" class="order-total paid-line"><span>{{ details.balance > 0 ? t('Balance due') : t('Paid in full') }}</span><strong :class="{ 'due-text': details.balance > 0 }">{{ money(details.balance) }}</strong></div>
           <p v-if="details.status === 'cancelled' && details.voidedAt" class="lock-note void-banner" role="note">{{ t('This invoice was voided on {date}. It no longer needs to be paid.', { date: date(details.voidedAt) }) }}</p>
-          <p v-if="details.notes && details.status !== 'invoiced'" class="document-notes"><strong>{{ t('Your notes') }}</strong><br>{{ details.notes }}</p>
+          <p v-if="details.notes && !detailBilled" class="document-notes"><strong>{{ t('Your notes') }}</strong><br>{{ details.notes }}</p>
         </section>
         <div class="share-block no-print">
+          <button v-if="details.editable" class="secondary block" type="button" :disabled="controlsBusy" @click="editOrder"><Icon name="edit" /> {{ t('Edit order') }}</button>
           <button class="secondary block" type="button" @click="shareSheet?.open()"><Icon name="share" /> {{ t('Share order') }}</button>
           <PrintButton v-if="printable" class="mobile-only" block @print="printOrder" />
         </div>
