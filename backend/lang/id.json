@@ -119,5 +119,8 @@
  "Unknown status filter.": "Filter status tidak dikenal.",
  "Too many requests. Try again in a minute.": "Terlalu banyak permintaan. Coba lagi sebentar lagi.",
  "This packing link is no longer active.": "Tautan daftar kemas ini tidak aktif.",
- "This order is closed, so it has no packing link.": "Pesanan ini sudah ditutup, jadi tidak punya tautan daftar kemas."
+ "This order is closed, so it has no packing link.": "Pesanan ini sudah ditutup, jadi tidak punya tautan daftar kemas.",
+ "This order can no longer be edited.": "Pesanan ini sudah tidak bisa diubah.",
+ "This link is not active": "Tautan tidak aktif",
+ "Too many requests, try again shortly.": "Terlalu banyak permintaan, coba lagi sebentar"
 }

@@ -339,6 +339,61 @@ class OrderFlowRound9Test extends TestCase
     }
 
     /** Body of a tick request from the public page: it echoes the line as it was loaded. */
+    public function test_the_hotel_can_edit_only_while_the_order_is_not_shipped_or_closed(): void
+    {
+        $owner = $this->user('hotelwtc', $this->hotel);
+        $line = ['productId' => $this->product, 'unit' => 'dus', 'quantity' => 2];
+        $this->actingAs($owner);
+        $id = $this->postJson('/api/portal/orders', ['items' => [$line]])->assertCreated()->assertJsonPath('editable', true)->json('id');
+
+        $this->actingAs($this->staff);
+        $priced = $this->putOrder("/api/orders/{$id}", ['customerId' => $this->hotel, 'items' => [$line + ['unitPrice' => 56000]]])->assertOk()->json();
+        $this->post("/api/orders/{$id}/invoice", [], ['Accept' => 'application/json'])->assertOk();
+        $this->actingAs($owner);
+        $mine = $this->getJson("/api/portal/orders/{$id}")->assertOk()->assertJsonPath('editable', true)->json();
+        $this->assertContains($mine['status'], ['invoiced', 'packed']);
+
+        $this->actingAs($this->staff);
+        $this->post("/api/orders/{$id}/ship", [], ['Accept' => 'application/json'])->assertOk()->assertJsonPath('status', 'shipped');
+        $this->actingAs($owner);
+        $this->getJson("/api/portal/orders/{$id}")->assertOk()->assertJsonPath('editable', false)->assertJsonPath('status', 'shipped');
+        $this->withHeaders(['X-Locale' => 'id'])->putJson("/api/portal/orders/{$id}", ['revision' => $mine['revision'], 'items' => [$line]])
+            ->assertStatus(422)->assertJsonPath('message', 'Pesanan ini sudah tidak bisa diubah.');
+
+        $this->actingAs($this->staff);
+        $this->postJson("/api/orders/{$id}/payments", ['amount' => '20000', 'paidOn' => '2025-03-14'])->assertCreated();
+        $this->actingAs($owner);
+        $partial = $this->getJson("/api/portal/orders/{$id}")->assertOk()->assertJsonPath('status', 'partial_paid')->assertJsonPath('editable', true)->json();
+        $this->putJson("/api/portal/orders/{$id}", ['revision' => $partial['revision'], 'notes' => 'Ubah setelah sebagian dibayar', 'items' => [$line]])
+            ->assertOk()->assertJsonPath('status', 'pending')->assertJsonPath('editable', true);
+
+        $this->actingAs($this->staff);
+        $rev = $this->getJson("/api/orders/{$id}")->json('revision');
+        $this->putOrder("/api/orders/{$id}", ['customerId' => $this->hotel, 'items' => [$line + ['unitPrice' => 56000]], 'revision' => $rev])->assertOk();
+        $this->post("/api/orders/{$id}/invoice", [], ['Accept' => 'application/json'])->assertOk();
+        $this->post("/api/orders/{$id}/ship", [], ['Accept' => 'application/json'])->assertOk();
+        $owed = $this->getJson("/api/orders/{$id}")->assertOk()->json('balance');
+        $this->postJson("/api/orders/{$id}/payments", ['amount' => (string) $owed, 'paidOn' => '2025-03-14'])->assertCreated();
+        $this->getJson("/api/orders/{$id}")->assertJsonPath('status', 'completed');
+        $this->actingAs($owner);
+        $done = $this->getJson("/api/portal/orders/{$id}")->assertOk()->assertJsonPath('editable', false)->assertJsonPath('status', 'completed')->json();
+        $this->putJson("/api/portal/orders/{$id}", ['revision' => $done['revision'], 'items' => [$line]])->assertStatus(422);
+
+        $this->actingAs($this->staff);
+        $this->post("/api/orders/{$id}/refund", [], ['Accept' => 'application/json'])->assertOk()->assertJsonPath('status', 'refunded');
+        $this->actingAs($owner);
+        $ref = $this->getJson("/api/portal/orders/{$id}")->assertOk()->assertJsonPath('editable', false)->assertJsonPath('status', 'refunded')->json();
+        $this->putJson("/api/portal/orders/{$id}", ['revision' => $ref['revision'], 'items' => [$line]])->assertStatus(422);
+
+        $this->actingAs($owner);
+        $cancelled = $this->postJson('/api/portal/orders', ['items' => [$line]])->assertCreated()->json();
+        $this->actingAs($this->staff);
+        $this->post("/api/orders/{$cancelled['id']}/cancel", [], ['Accept' => 'application/json'])->assertOk()->assertJsonPath('status', 'cancelled');
+        $this->actingAs($owner);
+        $this->getJson("/api/portal/orders/{$cancelled['id']}")->assertOk()->assertJsonPath('editable', false);
+        $this->putJson("/api/portal/orders/{$cancelled['id']}", ['revision' => $cancelled['revision'], 'items' => [$line]])->assertStatus(422);
+    }
+
     private function tickBody(bool $packed, int $position = 0, ?string $unit = null): array
     {
         $line = [0 => ['dus', 2], 1 => ['botol', 3]][$position] ?? ['dus', 2];

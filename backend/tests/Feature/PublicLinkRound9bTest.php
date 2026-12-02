@@ -110,14 +110,18 @@ class PublicLinkRound9bTest extends TestCase
         foreach (range(1, ThrottlePublicLink::MISSES) as $n) {
             $this->getJson('/api/public/orders/'.sprintf('zzzzzz%02d', $n))->assertNotFound();
         }
-        // Ten misses from one IP: everything public from it answers 429 until the window ends, valid token included.
-        $this->getJson('/api/public/orders/zzzzzz99')->assertStatus(429);
-        $this->getJson("/api/public/orders/{$token}")->assertStatus(429);
-        $this->get("/o/{$token}")->assertStatus(429);
-        // Another IP still works.
-        $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.10'])->getJson("/api/public/orders/{$token}")->assertOk();
-        $this->travel(ThrottlePublicLink::MISS_WINDOW + 1)->seconds();
+        // Ten misses from one IP: further unknown tokens are 429, but a valid token is not blocked.
+        $this->getJson('/api/public/orders/zzzzzz99')->assertStatus(429)->assertJsonPath('message', 'Too many requests. Try again in a minute.');
         $this->getJson("/api/public/orders/{$token}")->assertOk();
+        $this->get("/o/{$token}")->assertOk();
+        $this->withHeaders(['X-Locale' => 'id'])->get('/o/zzzzzz99')->assertStatus(429)
+            ->assertSee('Tautan tidak aktif', false)
+            ->assertSee('Terlalu banyak permintaan, coba lagi sebentar', false)
+            ->assertSee('<h1>', false);
+        // Another IP can still request an unknown token.
+        $this->withServerVariables(['REMOTE_ADDR' => '203.0.113.10'])->getJson('/api/public/orders/zzzzzz99')->assertNotFound();
+        $this->travel(ThrottlePublicLink::MISS_WINDOW + 1)->seconds();
+        $this->getJson('/api/public/orders/zzzzzz99')->assertNotFound();
     }
 
     public function test_a_closed_or_expired_link_answers_410_and_a_new_link_lives_14_days(): void
