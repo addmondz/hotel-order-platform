@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use App\Support\UsernameSlug;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -19,23 +20,42 @@ class HotelPortalAccountController extends Controller
         return $this->response(User::where('customer_id', $id)->first());
     }
 
-    public function save(Request $request, int $id): JsonResponse
+    /** Username (letters, numbers, . _ -), optional password (12–72 bytes) and optional email. */
+    public static function accountInput(array $input, bool $passwordRequired = false): array
     {
-        $input = $request->validate([
-            'username' => ['required', 'string', 'min:3', 'max:64'],
-            'password' => ['nullable', 'string', 'min:12', 'max:72'],
-        ]);
-        $username = Str::lower(trim($input['username']));
-        if (! preg_match('/\A[a-z0-9][a-z0-9._-]{2,63}\z/', $username) && ! filter_var($username, FILTER_VALIDATE_EMAIL)) {
-            throw ValidationException::withMessages(['username' => __('Enter an email address or a username with letters, numbers, dots, underscores, or hyphens.')]);
+        $username = $input['username'] ?? null;
+        if (! is_string($username) || mb_strlen(trim($username)) < 3 || mb_strlen(trim($username)) > 64) {
+            throw ValidationException::withMessages(['username' => __('Enter a username of 3 to 64 characters.')]);
+        }
+        $username = Str::lower(trim($username));
+        if (! preg_match(UsernameSlug::PATTERN, $username)) {
+            throw ValidationException::withMessages(['username' => __('Use only letters, numbers, dots, underscores, or hyphens in the username.')]);
         }
         $password = $input['password'] ?? null;
-        if ($password !== null && (strlen($password) > 72 || str_contains($password, "\0"))) {
+        $password = $password === '' ? null : $password;
+        if ($password !== null && (! is_string($password) || strlen($password) < 12 || strlen($password) > 72 || str_contains($password, "\0"))) {
             throw ValidationException::withMessages(['password' => __('Use a password of 12 or more characters and at most 72 UTF-8 bytes.')]);
         }
+        $email = $input['email'] ?? null;
+        $email = is_string($email) ? Str::lower(trim($email)) : $email;
+        if ($email === '') {
+            $email = null;
+        }
+        if ($email !== null && (! is_string($email) || mb_strlen($email) > 190 || ! filter_var($email, FILTER_VALIDATE_EMAIL))) {
+            throw ValidationException::withMessages(['email' => __('Enter a valid email address or leave it empty.')]);
+        }
+
+        return ['username' => $username, 'password' => $password, 'email' => $email];
+    }
+
+    public function save(Request $request, int $id): JsonResponse
+    {
+        $input = $request->json()->all();
+        ['username' => $username, 'password' => $password, 'email' => $email] = self::accountInput($input);
+        $emailGiven = array_key_exists('email', $input);
 
         try {
-            $account = DB::transaction(function () use ($id, $username, $password) {
+            $account = DB::transaction(function () use ($id, $username, $password, $email, $emailGiven) {
                 abort_unless(DB::table('customers')->where('id', $id)->lockForUpdate()->first(), 404);
                 $current = User::where('customer_id', $id)->first();
                 if (! $current && $password === null) {
@@ -45,6 +65,10 @@ class HotelPortalAccountController extends Controller
                 $account = $current ?? new User;
                 $account->customer_id = $id;
                 $account->username = $username;
+                if ($emailGiven) {
+                    abort_if($email !== null && User::whereRaw('LOWER(email) = ?', [$email])->where('id', '!=', $account->id ?? 0)->exists(), 422, __('That email address is already in use.'));
+                    $account->email = $email;
+                }
                 if ($password !== null) {
                     $account->password = $password;
                 }
@@ -67,6 +91,6 @@ class HotelPortalAccountController extends Controller
 
     private function response(?User $account): JsonResponse
     {
-        return response()->json(['account' => $account ? ['username' => $account->username] : null]);
+        return response()->json(['account' => $account ? ['username' => $account->username, 'email' => $account->email] : null]);
     }
 }

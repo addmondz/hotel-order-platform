@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Support\BusinessTime;
+use App\Support\OrderFlow;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
@@ -83,17 +84,21 @@ abstract class Controller
         return ($end ? $local->addDay() : $local)->utc()->toDateTimeString();
     }
 
-    /** SQL that limits `orders` to one display state (open, invoiced = unpaid, partial, paid, cancelled). */
+    /**
+     * SQL that limits `orders` to one status (pending … refunded, cancelled), or for the
+     * invoice list to a payment state of a billed order (due, partial, paid).
+     */
     protected function whereOrderState(Builder $query, mixed $state): void
     {
         abort_unless(is_string($state), 422, __('Unknown status filter.'));
         $paid = self::PAID_SQL;
-        match ($state) {
-            'open', 'cancelled' => $query->where('orders.status', $state),
-            'invoiced', 'due' => $query->where('orders.status', 'invoiced')->whereRaw("$paid = 0")->whereRaw("$paid < orders.total"),
-            'partial' => $query->where('orders.status', 'invoiced')->whereRaw("$paid > 0")->whereRaw("$paid < orders.total"),
-            'paid' => $query->where('orders.status', 'invoiced')->whereRaw("$paid >= orders.total"),
-            'all' => null,
+        $billed = OrderFlow::billedSql();
+        match (true) {
+            $state === 'all' => null,
+            in_array($state, OrderFlow::STATUSES, true) => $query->where('orders.status', $state),
+            $state === 'due' => $query->whereRaw($billed)->whereRaw("$paid = 0")->whereRaw("$paid < orders.total"),
+            $state === 'partial' => $query->whereRaw($billed)->whereRaw("$paid > 0")->whereRaw("$paid < orders.total"),
+            $state === 'paid' => $query->whereRaw($billed)->whereRaw("$paid >= orders.total"),
             default => abort(422, __('Unknown status filter.')),
         };
     }
