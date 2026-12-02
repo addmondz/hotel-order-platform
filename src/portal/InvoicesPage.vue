@@ -51,7 +51,7 @@ function tabKey(e, i) {
 <template>
   <InvoiceDetail v-if="openId" :id="openId" @fail="e => emit('fail', e)" />
   <template v-else>
-    <PortalTop :title="t('My bills')" :sub="list.loaded.value ? plural(counts.all ?? list.total.value, 'invoice') : ''" back :back-label="t('Back to the account')" @back="go('/customer/account')" />
+    <PortalTop heading :title="t('My bills')" :sub="list.loaded.value ? plural(counts.all ?? list.total.value, 'invoice') : ''" back :back-label="t('Back to the account')" @back="go('/customer/account')" />
     <div class="pt-pad pt-list-page">
       <h1 class="pt-page-title pt-d-only">{{ t('My bills') }}</h1>
       <ListSwitch current="invoices" />

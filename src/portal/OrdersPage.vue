@@ -56,7 +56,7 @@ function tabKey(e, i) {
 <template>
   <OrderDetail v-if="openId" :id="openId" @fail="e => emit('fail', e)" />
   <template v-else>
-    <PortalTop :title="t('My orders')" :sub="list.loaded.value ? plural(counts.all ?? list.total.value, 'order') : ''" back :back-label="t('Back to the account')" @back="go('/customer/account')" />
+    <PortalTop heading :title="t('My orders')" :sub="list.loaded.value ? plural(counts.all ?? list.total.value, 'order') : ''" back :back-label="t('Back to the account')" @back="go('/customer/account')" />
     <div class="pt-pad pt-list-page">
       <h1 class="pt-page-title pt-d-only">{{ t('My orders') }}</h1>
       <ListSwitch current="orders" />
@@ -81,8 +81,8 @@ function tabKey(e, i) {
           <div v-if="o.invoiceNumber && o.paymentStatus" class="inv"><span><Icon name="file" :size="18" />{{ o.invoiceNumber }}</span><span class="badge" :class="payBadge(o.paymentStatus)">{{ payLabel(o.paymentStatus) }}</span></div>
           <div class="of">
             <span class="cnt">{{ plural(o.items.length, 'item') }}</span>
-            <button v-if="o.group === 'pending'" class="pt-btn outline" type="button" @click="editOrder(o)">{{ t('Change') }}</button>
-            <button v-else class="pt-btn outline" type="button" :disabled="busyAgain === o.id" @click="again(o)">{{ t('Order again') }}</button>
+            <button v-if="o.editable" class="pt-btn outline" type="button" @click="editOrder(o)">{{ t('Change') }}</button>
+            <button v-if="o.group !== 'pending'" class="pt-btn outline" type="button" :disabled="busyAgain === o.id" @click="again(o)">{{ t('Order again') }}</button>
             <button class="pt-btn" type="button" @click="go('/customer/orders?order=' + o.id, { state: { ptBack: true } })">{{ t('View details') }}</button>
           </div>
         </li>

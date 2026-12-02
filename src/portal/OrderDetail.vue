@@ -9,7 +9,7 @@ import { go, groupBadge, groupLabel, payBadge, payLabel } from './store'
 import { editOrder, orderAgain } from './actions'
 
 // Detail pesanan (SPEC §5.1): timeline, items (no prices), a link to the invoice, order info,
-// "Pesan lagi" and "Ubah pesanan" (only while Menunggu).
+// "Pesan lagi" and "Ubah pesanan" (Ubah while the order is still editable).
 const props = defineProps({ id: { type: String, required: true } })
 const emit = defineEmits(['fail'])
 const order = ref(null)
@@ -50,7 +50,7 @@ const back = () => (window.history.state?.ptBack ? window.history.back() : go('/
 </script>
 
 <template>
-  <PortalTop :title="t('Order {code}', { code: orderCode(id) })" :sub="order ? groupLabel(order.group) : ''" back :back-label="t('Back to my orders')" @back="back" />
+  <PortalTop heading :title="t('Order {code}', { code: orderCode(id) })" :sub="order ? groupLabel(order.group) : ''" back :back-label="t('Back to my orders')" @back="back" />
   <div class="pt-pad">
     <button class="pt-btn link pt-d-only" type="button" @click="back"><Icon name="back" :size="18" /> {{ t('My orders') }}</button>
     <div v-if="error" class="alert error" role="alert">{{ error }} <button class="pt-btn" type="button" @click="load">{{ t('Try again') }}</button></div>
@@ -97,7 +97,7 @@ const back = () => (window.history.state?.ptBack ? window.history.back() : go('/
           </section>
           <div class="pt-detail-acts">
             <button class="pt-btn primary block" type="button" :disabled="busy" @click="again"><Icon name="repeat" /> {{ t('Order again') }}</button>
-            <button v-if="order.group === 'pending'" class="pt-btn block" type="button" @click="editOrder(order)">{{ t('Change order') }}</button>
+            <button v-if="order.editable" class="pt-btn block" type="button" @click="editOrder(order)">{{ t('Change order') }}</button>
           </div>
         </div>
       </div>
