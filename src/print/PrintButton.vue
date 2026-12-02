@@ -46,7 +46,10 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', outside))
 <template>
   <div ref="wrap" class="print-split" :class="{ block: props.block, compact: props.compact }" @keydown.esc.stop="close()">
     <button class="primary print-split-main" type="button" :disabled="busy" @click="emit('print', printPaper)">
-      <Icon name="print" :size="props.compact ? 16 : 20" /> <span>{{ props.short ? t('Print') : t('Print invoice') }}</span><span v-if="!props.short" class="print-split-paper" aria-hidden="true">{{ short[printPaper] }}</span>
+      <Icon name="print" :size="20" />
+      <span class="od-lbl-short">{{ t('Print') }}</span>
+      <span class="od-lbl-full">{{ t('Print invoice') }}</span>
+      <span class="print-split-paper" aria-hidden="true">{{ short[printPaper] }}</span>
     </button>
     <button class="primary print-split-toggle" type="button" :disabled="busy" aria-haspopup="menu" :aria-expanded="open" :aria-controls="open ? uid + '-menu' : undefined" :aria-label="t('Choose paper')" @click="toggle">
       <Icon name="chevron" />

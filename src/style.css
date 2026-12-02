@@ -293,7 +293,7 @@ button.menu-row:hover:not(:disabled) { background: var(--press); }
 .profile .em { font-size: 14px; color: var(--muted); }
 
 /* ---------- order document ---------- */
-.document { padding: clamp(16px, 3vw, 32px); }
+.document { padding: clamp(16px, 3vw, 32px); container-type: inline-size; container-name: od-doc; }
 .document-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .document-head h2 { font-size: 24px; margin: 4px 0; }
 .document-head p, .document-parties span { color: var(--muted); font-size: 14px; }
@@ -768,7 +768,7 @@ td.amount { text-align: right; }
 .revised-inline { display: none; }
 @media (max-width: 639.98px) { .revised-inline { display: inline; } }
 .order-history { padding: 14px 18px; }
-.order-history > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; min-height: 32px; }
+.order-history > summary { cursor: pointer; list-style: none; display: flex; align-items: center; gap: 8px; min-height: 44px; }
 .order-history > summary::-webkit-details-marker { display: none; }
 .order-history > summary::after { content: '▸'; color: var(--muted); }
 .order-history[open] > summary::after { content: '▾'; }
@@ -949,25 +949,52 @@ td.amount { text-align: right; }
 .inv-head-l .badge { margin-top: 22px; flex: none; }
 .inv-title { min-width: 0; }
 .inv-title .eyebrow { display: block; }
-.card-acts-m { display: grid; gap: 6px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--hair); }
-.od-acts { display: flex; flex-wrap: wrap; align-items: stretch; justify-content: flex-end; gap: 8px; min-width: 0; }
+.card-acts-m { display: grid; gap: 6px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--hair); overflow: visible; }
+.od-acts { display: flex; flex-wrap: wrap; align-items: stretch; justify-content: flex-end; gap: 8px; min-width: 0; overflow: visible; position: relative; isolation: isolate; }
 .od-acts.pair { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px; }
 .od-acts.pair .od-ubah { padding: 0 12px; }
 .od-acts.pair .od-send, .od-acts.pair .print-split { min-width: 0; }
 .od-acts.pair > .primary, .od-acts.pair > .print-split { min-height: 48px; }
 .od-acts.pair > .secondary { min-height: 48px; }
 .od-acts .primary[disabled], .od-acts .primary[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
-/* Three actions: one compact row, ~40px visual / 44px hit, no overflow at 360. */
+.od-lbl-short { display: none; }
+.od-acts.compact .od-lbl-short { display: inline; }
+.od-acts.compact .od-lbl-full { display: none; }
+/* Three actions on a narrow card: one compact row, 40px visual / 44px hit, no overflow at 360. */
 .od-acts.compact { display: flex; flex-wrap: nowrap; gap: 4px; justify-content: stretch; overflow: visible; }
-.od-acts.compact > .secondary, .od-acts.compact > .print-split { position: relative; flex: 1 1 0; min-width: 0; height: 40px; min-height: 40px; padding: 0 4px; font-size: 12px; gap: 4px; }
-.od-acts.compact > .secondary::before, .od-acts.compact .print-split::before { content: ""; position: absolute; inset: -2px; }
-.od-acts.compact > .secondary { justify-content: center; white-space: nowrap; overflow: hidden; }
-.od-acts.compact > .secondary .icon { flex: none; }
-.od-acts.compact .print-split { display: flex; flex: 1.25 1 0; max-width: none; }
+.od-acts.compact > .secondary, .od-acts.compact > .print-split { position: relative; z-index: 1; flex: 1 1 0; min-width: 0; height: 40px; min-height: 40px; padding: 0 4px; font-size: 12px; gap: 4px; overflow: visible; }
+.od-acts.compact > .secondary { justify-content: center; white-space: nowrap; }
+.od-acts.compact > .secondary .icon, .od-acts.compact > .secondary svg { flex: none; width: 16px; height: 16px; }
+.od-acts.compact .print-split { display: flex; flex: 1.25 1 0; max-width: none; overflow: visible; }
+.od-acts.compact .print-split-main, .od-acts.compact .print-split-toggle { position: relative; z-index: 1; overflow: visible; }
 .od-acts.compact .print-split-main { min-height: 40px; height: 40px; padding: 0 8px; font-size: 12px; gap: 0; min-width: 0; }
-.od-acts.compact .print-split-main .icon { display: none; }
+.od-acts.compact .print-split-main .icon, .od-acts.compact .print-split-main svg { display: none; }
 .od-acts.compact .print-split-toggle { width: 32px; min-width: 32px; height: 40px; min-height: 40px; padding: 0; margin-left: 1px; }
 .od-acts.compact .print-split-paper { display: none; }
+/* Hit slop lives on the buttons (not the group). overflow is visible so ::before is not clipped.
+   Do not give ::before a negative z-index — that would let the parent group win the tap. */
+.od-acts.compact > .secondary::before,
+.od-acts.compact .print-split-main::before,
+.od-acts.compact .print-split-toggle::before { content: ""; position: absolute; inset: -2px; }
+.od-acts.compact .print-split-toggle::before { inset: -2px -6px; }
+
+
+/* Wide card (≥ 700px container): 48px full labels + paper chip, one wrapping row. */
+@container od-doc (min-width: 700px) {
+  .od-acts.compact { flex-wrap: wrap; justify-content: flex-end; gap: 8px; width: max-content; max-width: 100%; }
+  .od-acts.compact > .secondary, .od-acts.compact > .print-split { flex: 0 0 auto; height: auto; min-height: 48px; padding: 0 16px; font-size: 16px; gap: 8px; }
+  .od-acts.compact .od-lbl-short { display: none; }
+  .od-acts.compact .od-lbl-full { display: inline; }
+  .od-acts.compact > .secondary .icon, .od-acts.compact > .secondary svg { width: 20px; height: 20px; }
+  .od-acts.compact .print-split { flex: 0 0 auto; }
+  .od-acts.compact .print-split-main { min-height: 48px; height: auto; padding: 0 16px; font-size: 16px; gap: 8px; }
+  .od-acts.compact .print-split-main .icon, .od-acts.compact .print-split-main svg { display: inline-flex; width: 20px; height: 20px; }
+  .od-acts.compact .print-split-toggle { width: auto; min-width: 44px; min-height: 48px; height: auto; padding: 0 12px; }
+  .od-acts.compact .print-split-paper { display: inline-flex; }
+  .od-acts.compact > .secondary::before,
+  .od-acts.compact .print-split-main::before,
+  .od-acts.compact .print-split-toggle::before { content: none; }
+}
 
 /* packing: icon-over-label on every breakpoint, no URL field */
 .pl-ics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin: 0; }
@@ -988,12 +1015,6 @@ td.amount { text-align: right; }
   .card-acts-m { display: none; }
   .od-acts.pair { display: flex; flex-wrap: wrap; justify-content: flex-end; }
   .od-acts.pair > .secondary, .od-acts.pair > .primary, .od-acts.pair > .print-split, .od-acts.pair .print-split-main, .od-acts.pair .print-split-toggle { min-height: 48px; }
-  .od-acts.compact { flex-wrap: nowrap; }
-  .inv-head-r .od-acts.compact { width: max-content; max-width: 100%; }
-  .inv-head-r .od-acts.compact > .secondary, .inv-head-r .od-acts.compact > .print-split { flex: 0 0 auto; padding: 0 10px; }
-  .inv-head-r .od-acts.compact .print-split-main { padding: 0 10px; }
-  .inv-head-r .od-acts.compact .print-split-main .icon { display: inline-flex; }
-  .inv-head-r .od-acts.compact .print-split-toggle { width: 36px; min-width: 36px; }
   .pl-ics { grid-template-columns: repeat(4, 72px); justify-content: start; max-width: 320px; }
   .danger-zone { max-width: none; }
   .danger-zone .dz-row { display: flex; align-items: center; justify-content: flex-end; gap: 16px; }
