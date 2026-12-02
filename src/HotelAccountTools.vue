@@ -9,6 +9,7 @@ const emit = defineEmits(['sign-in-needed', 'open-order'])
 const account = ref(null)
 const username = ref('')
 const password = ref('')
+const email = ref('')
 const loading = ref(true)
 const saving = ref(false)
 const editing = ref(false)
@@ -38,12 +39,20 @@ async function refresh(id) {
 }
 watch(() => props.hotel.id, refresh, { immediate: true })
 
-function edit() {
+async function edit() {
   username.value = account.value?.username || ''
+  email.value = account.value?.email || ''
   password.value = ''
   error.value = ''
   notice.value = ''
   editing.value = true
+  // New login: suggest a free username from the hotel name (hotelwtc, hotelwtc2 …); it stays editable.
+  if (!account.value) {
+    try {
+      const s = await api('/customers/username-suggestion?name=' + encodeURIComponent(props.hotel.name || ''))
+      if (editing.value && !username.value) username.value = s.username
+    } catch { /* typing it by hand still works */ }
+  }
 }
 function close() {
   password.value = ''
@@ -58,7 +67,7 @@ async function save() {
   error.value = ''
   notice.value = ''
   try {
-    const result = await api('/customers/' + id + '/portal-account', 'PUT', { username: username.value.trim(), password: password.value })
+    const result = await api('/customers/' + id + '/portal-account', 'PUT', { username: username.value.trim().toLowerCase(), ...(password.value ? { password: password.value } : {}), ...(email.value ? { email: email.value.trim() } : {}) })
     if (request !== requestId) return
     account.value = result.account
     close()
@@ -94,8 +103,9 @@ async function save() {
       <div v-if="notice" class="alert success" role="status">{{ notice }}</div>
       <form v-if="editing" class="stack access-form" autocomplete="off" @submit.prevent="save">
         <div class="access-fields">
-          <label>{{ t('Email or username') }} <input v-model.trim="username" maxlength="64" minlength="3" autocomplete="off" required :disabled="saving" /></label>
-          <label>{{ account ? t('New password') : t('Password') }} <input v-model="password" type="password" autocomplete="new-password" minlength="12" maxlength="72" required :disabled="saving" /><small class="hint">{{ t('At least 12 characters.') }}</small></label>
+          <label>{{ t('Username') }} <input v-model.trim="username" maxlength="64" minlength="3" pattern="[a-zA-Z0-9][a-zA-Z0-9._\-]{2,63}" autocapitalize="none" spellcheck="false" autocomplete="off" required :disabled="saving" /><small class="hint">{{ t('Letters, numbers, dot, dash or underscore. The hotel signs in with it.') }}</small></label>
+          <label>{{ account ? t('New password') : t('Password') }} <input v-model="password" type="password" autocomplete="new-password" minlength="12" maxlength="72" :required="!account" :disabled="saving" /><small class="hint">{{ account ? t('Leave empty to keep the current password.') : t('At least 12 characters.') }}</small></label>
+          <label>{{ t('Email (optional)') }} <input v-model.trim="email" type="email" maxlength="190" autocomplete="off" :disabled="saving" /></label>
         </div>
         <div class="actions">
           <button class="secondary" type="button" :disabled="saving" @click="close">{{ t('Cancel') }}</button>
