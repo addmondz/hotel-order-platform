@@ -441,6 +441,7 @@ class OrderDeskController extends Controller
             'voidReason' => $record->void_reason ?? null,
             'shippedAt' => $this->isoDate($record->shipped_at ?? null),
             'shareToken' => $record->share_token ?? null,
+            'deliveryDate' => $record->delivery_date ?? null,
             'unpricedCount' => (int) DB::table('order_items')->where('order_id', $record->id)->whereNull('unit_price')->count(),
         ] + self::paymentFields($record);
         if ($includeItems) {
@@ -782,11 +783,6 @@ class OrderDeskController extends Controller
                 $line['position'] = $position;
                 $lines[] = $line;
             }
-            // An order with a live invoice keeps every line priced when staff edit it.
-            $unpriced = count(array_filter($lines, fn ($l) => $l['unit_price'] === null));
-            if ($old && ! $byHotel && OrderFlow::billed($old->status) && $unpriced > 0) {
-                throw ValidationException::withMessages(['items' => __('Enter a unit price for every item on an invoiced order.')]);
-            }
             $at = now('UTC')->toDateTimeString();
             $order = [
                 'customer_id' => $customerId, 'customer_name' => $customer->name, 'customer_phone' => $customer->phone,
@@ -795,6 +791,9 @@ class OrderDeskController extends Controller
             ];
             if ($byHotel) {
                 $order['portal_notes'] = $notes !== '' ? $notes : null;
+                if (array_key_exists('deliveryDate', $input)) {
+                    $order['delivery_date'] = $this->deliveryDate($input['deliveryDate'], $old->delivery_date ?? null);
+                }
             }
             abort_if($total > Money::maxTotal(), 422, __('Total is too large. A line or order total can be at most :max.', ['max' => Money::format(Money::maxTotal())]));
             if ($old) {
@@ -802,13 +801,17 @@ class OrderDeskController extends Controller
                 if ($byHotel && (string) ($old->portal_notes ?? '') !== (string) ($order['portal_notes'] ?? '')) {
                     $changes['notes'] = ['before' => $old->portal_notes, 'after' => $order['portal_notes']];
                 }
-                $itemsChanged = isset($changes['items']) || isset($changes['notes']) || isset($changes['customer']);
+                if ($byHotel && array_key_exists('delivery_date', $order) && (string) ($old->delivery_date ?? '') !== (string) ($order['delivery_date'] ?? '')) {
+                    $changes['deliveryDate'] = ['before' => $old->delivery_date, 'after' => $order['delivery_date']];
+                }
+                $itemsChanged = isset($changes['items']) || isset($changes['notes']) || isset($changes['customer']) || isset($changes['total']) || isset($changes['deliveryDate']);
                 if ($byHotel && ! $itemsChanged) {
                     return $this->order($orderId); // nothing changed: the status stays
                 }
                 $order['revision'] = (int) $old->revision + 1;
-                if ($byHotel && $old->status !== 'pending') {
-                    // Any hotel edit sends the order back to pending; staff price it and send the invoice again.
+                if ($itemsChanged && $old->status !== 'pending') {
+                    // Any edit (hotel or staff) sends the order back to pending: staff check the prices
+                    // and send the invoice again (it keeps its number and is marked revised).
                     $order['status'] = 'pending';
                     $changes['status'] = ['before' => $old->status, 'after' => 'pending'];
                 }
@@ -816,15 +819,12 @@ class OrderDeskController extends Controller
                 DB::table('order_items')->where('order_id', $orderId)->delete();
                 DB::table('order_items')->insert(array_map(fn ($line) => $line + ['order_id' => $orderId], $lines));
                 $this->orderEvent($orderId, $userId, 'edited', $at, $changes);
-                if (! $byHotel) {
-                    OrderFlow::syncPacking($orderId, $userId, $at);
-                    OrderFlow::settle($orderId, $userId, $at);
-                }
             } else {
                 $orderId = DB::table('orders')->insertGetId($order + [
                     'created_at' => $at, 'created_by' => $userId, 'source' => $source, 'status' => 'pending',
                     'portal_notes' => $source === 'portal' && $notes !== '' ? $notes : null,
                     'share_token' => self::newShareToken(),
+                    'delivery_date' => $source === 'portal' && array_key_exists('deliveryDate', $input) ? $this->deliveryDate($input['deliveryDate'], null) : null,
                 ]);
                 DB::table('order_items')->insert(array_map(fn ($line) => $line + ['order_id' => $orderId], $lines));
                 $this->orderEvent($orderId, $userId, 'created', $at);
@@ -832,6 +832,24 @@ class OrderDeskController extends Controller
 
             return $this->order($orderId);
         }, 3);
+    }
+
+    /** Optional delivery date asked by the hotel: Y-m-d, from tomorrow up to 90 days ahead (an unchanged date is kept). */
+    private function deliveryDate(mixed $value, ?string $current): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+        abort_unless(is_string($value) && preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) && checkdate((int) substr($value, 5, 2), (int) substr($value, 8, 2), (int) substr($value, 0, 4)), 422,
+            __('Choose a valid delivery date.'));
+        if ($value === $current) {
+            return $value;
+        }
+        $today = now(BusinessTime::zone())->startOfDay();
+        abort_unless($value >= $today->copy()->addDay()->toDateString() && $value <= $today->copy()->addDays(90)->toDateString(), 422,
+            __('The delivery date must be between tomorrow and 90 days from today.'));
+
+        return $value;
     }
 
     /** Short random link id for the public order page, e.g. k7Qm2xPa (not the order number). */
