@@ -9,7 +9,13 @@ use App\Http\Controllers\PublicOrderController;
 use App\Http\Controllers\SettingsController;
 use App\Http\Controllers\StaffAuthController;
 use App\Http\Controllers\TransactionController;
+use App\Http\Middleware\ThrottlePublicLink;
+use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
+use Illuminate\Cookie\Middleware\EncryptCookies;
+use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
+use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Route;
+use Illuminate\View\Middleware\ShareErrorsFromSession;
 
 $spa = function () {
     $path = public_path('dist/index.html');
@@ -37,9 +43,12 @@ foreach ([
 ] as $path) {
     Route::get($path, $spa);
 }
-// Public order page from a share link (no sign-in). The id is random, not the order number.
+// Public packing page from a link (no sign-in). The id is random, not the order number.
+// Stateless: no session, cookie or CSRF middleware, so these URLs never set a cookie and
+// a flood of requests cannot fill the sessions table. The link itself is the credential.
+$stateless = [EncryptCookies::class, AddQueuedCookiesToResponse::class, StartSession::class, ShareErrorsFromSession::class, ValidateCsrfToken::class];
 Route::get('/o/{token}', fn () => $spa()->withHeaders(['X-Robots-Tag' => 'noindex, nofollow, noarchive', 'Referrer-Policy' => 'no-referrer']))
-    ->where('token', '[A-Za-z0-9]{8,16}')->middleware('throttle:60,1');
+    ->where('token', '[A-Za-z0-9]{8,16}')->middleware(ThrottlePublicLink::class.':page')->withoutMiddleware($stateless);
 Route::redirect('/login', '/');
 // Brand icons are generated into public/dist by the frontend build; browsers ask for them at the root.
 foreach (['/favicon.ico' => 'favicon.ico', '/apple-touch-icon.png' => 'apple-touch-icon.png', '/apple-touch-icon-precomposed.png' => 'apple-touch-icon.png'] as $url => $file) {
@@ -51,14 +60,16 @@ foreach (['/favicon.ico' => 'favicon.ico', '/apple-touch-icon.png' => 'apple-tou
     });
 }
 
-Route::prefix('api')->group(function () {
+Route::prefix('api')->group(function () use ($stateless) {
     Route::get('/csrf', [StaffAuthController::class, 'csrf']);
     Route::post('/login', [StaffAuthController::class, 'login']);
     Route::post('/portal/login', [StaffAuthController::class, 'hotelLogin']);
 
-    // Public share link: read and tick packed items. Limited per IP.
-    Route::get('/public/orders/{token}', [PublicOrderController::class, 'show'])->middleware('throttle:60,1');
-    Route::post('/public/orders/{token}/items/{position}/pack', [PublicOrderController::class, 'pack'])->middleware('throttle:30,1');
+    // Public packing link: read and tick items. Stateless, rate limited per IP + token, and per IP for unknown tokens.
+    Route::get('/public/orders/{token}', [PublicOrderController::class, 'show'])
+        ->middleware(ThrottlePublicLink::class.':read')->withoutMiddleware($stateless);
+    Route::post('/public/orders/{token}/items/{position}/pack', [PublicOrderController::class, 'pack'])
+        ->middleware(ThrottlePublicLink::class.':pack')->withoutMiddleware($stateless);
 
     Route::middleware('auth')->group(function () {
         Route::get('/me', [StaffAuthController::class, 'me']);

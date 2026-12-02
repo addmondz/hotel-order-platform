@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Support\OrderFlow;
-use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -15,8 +14,11 @@ use Illuminate\Validation\ValidationException;
  * line is ticked an invoiced order becomes packed; unticking one returns it to invoiced.
  * The token is a random 8-character id, not the order number. Rate-limited per IP.
  * Staff create, share, rotate or revoke the link (PackingLinkController); an unknown or
- * revoked token gets the same 404. Only the hotel name, item names, codes, quantities and
- * units are exposed: no prices, phone, address, notes or staff names.
+ * revoked token gets the same 404. A link whose order is completed, refunded or cancelled, or
+ * whose 14 days are over, answers 410 ("link tidak aktif"). Only the hotel name, the order number
+ * and the items (position, name, code, quantity, unit, packed) are exposed, plus `readOnly`
+ * (the order has shipped, ticks can no longer change): no prices, status, product ids, phone,
+ * address, notes or staff names. The routes are stateless (no session or cookies).
  */
 class PublicOrderController extends Controller
 {
@@ -37,15 +39,16 @@ class PublicOrderController extends Controller
             throw ValidationException::withMessages(['packed' => __('Packed must be true or false.')]);
         }
         $packed = $input['packed'];
-        $productId = $input['productId'] ?? null;
+        $name = $input['productName'] ?? null;
         $unit = $input['unit'] ?? null;
+        $quantity = $input['quantity'] ?? null;
 
-        $order = DB::transaction(function () use ($token, $position, $packed, $productId, $unit) {
+        $order = DB::transaction(function () use ($token, $position, $packed, $name, $unit, $quantity) {
             $order = $this->find($token, lock: true);
             abort_unless(in_array($order->status, OrderFlow::PACKABLE, true), 409, __('This order has been shipped or closed, so packing can no longer change.'));
             $line = DB::table('order_items')->where('order_id', $order->id)->where('position', (int) $position)->first();
             // The page was opened before an edit changed this line: ask for a reload instead of ticking the wrong item.
-            abort_unless($line && (int) $line->product_id === (int) $productId && $line->unit === $unit, 409,
+            abort_unless($line && $line->product_name === $name && $line->unit === $unit && is_numeric($quantity) && (int) $line->quantity === (int) round((float) $quantity * 1000), 409,
                 __('This order was just changed. Reload the page and try again.'));
             if (($line->packed_at !== null) !== $packed) {
                 $at = now('UTC')->toDateTimeString();
@@ -63,9 +66,10 @@ class PublicOrderController extends Controller
     {
         abort_unless(preg_match(self::TOKEN, $token), 404, __('Order not found.'));
         $query = DB::table('orders')->where('share_token', $token);
-        $order = ($lock ? $query->lockForUpdate() : $query)->first(['id', 'customer_name', 'status', 'created_at', 'share_token']);
+        $order = ($lock ? $query->lockForUpdate() : $query)->first(['id', 'customer_name', 'status', 'share_token', 'share_expires_at']);
         // MySQL compares case-insensitively; the token must match exactly.
         abort_unless($order && hash_equals((string) $order->share_token, $token), 404, __('Order not found.'));
+        abort_unless(OrderFlow::linkActive($order->share_token, $order->status, $order->share_expires_at), 410, __('This packing link is no longer active.'));
 
         return $order;
     }
@@ -73,28 +77,17 @@ class PublicOrderController extends Controller
     private function payload(object $order): array
     {
         $items = DB::table('order_items')->where('order_id', $order->id)->orderBy('position')
-            ->get(['position', 'product_id', 'product_name', 'product_sku', 'unit', 'quantity', 'packed_at']);
-        $updated = collect([$order->created_at, ...$items->pluck('packed_at')->filter()->all()])->max();
+            ->get(['position', 'product_name', 'product_sku', 'unit', 'quantity', 'packed_at']);
 
         return [
             'code' => sprintf('#%04d', $order->id),
             'hotel' => $order->customer_name,
-            'orderDate' => $this->iso($order->created_at),
-            'status' => $order->status,
-            'packable' => in_array($order->status, OrderFlow::PACKABLE, true),
-            'packedCount' => $items->whereNotNull('packed_at')->count(),
-            'itemCount' => $items->count(),
-            'updatedAt' => $this->iso($updated),
+            'readOnly' => ! in_array($order->status, OrderFlow::PACKABLE, true),
             'items' => $items->map(fn ($l) => [
-                'position' => (int) $l->position, 'productId' => (int) $l->product_id, 'productName' => $l->product_name,
-                'sku' => $l->product_sku ?? null, 'unit' => $l->unit, 'quantity' => $l->quantity / 1000, 'packed' => $l->packed_at !== null,
+                'position' => (int) $l->position, 'productName' => $l->product_name, 'sku' => $l->product_sku ?? null,
+                'unit' => $l->unit, 'quantity' => $l->quantity / 1000, 'packed' => $l->packed_at !== null,
             ])->values()->all(),
         ];
-    }
-
-    private function iso(?string $value): ?string
-    {
-        return $value === null ? null : CarbonImmutable::parse($value, 'UTC')->toISOString();
     }
 
     private function json(array $payload): JsonResponse

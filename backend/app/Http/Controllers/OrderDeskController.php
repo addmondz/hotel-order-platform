@@ -440,7 +440,7 @@ class OrderDeskController extends Controller
             'voidedBy' => $record->voided_username ?? null,
             'voidReason' => $record->void_reason ?? null,
             'shippedAt' => $this->isoDate($record->shipped_at ?? null),
-            'shareToken' => $record->share_token ?? null,
+            'shareToken' => OrderFlow::linkActive($record->share_token ?? null, $record->status, $record->share_expires_at ?? null) ? $record->share_token : null,
             'deliveryDate' => $record->delivery_date ?? null,
             'unpricedCount' => (int) DB::table('order_items')->where('order_id', $record->id)->whereNull('unit_price')->count(),
         ] + self::paymentFields($record);
@@ -824,6 +824,7 @@ class OrderDeskController extends Controller
                     'created_at' => $at, 'created_by' => $userId, 'source' => $source, 'status' => 'pending',
                     'portal_notes' => $source === 'portal' && $notes !== '' ? $notes : null,
                     'share_token' => self::newShareToken(),
+                    'share_expires_at' => OrderFlow::linkExpiry(),
                     'delivery_date' => $source === 'portal' && array_key_exists('deliveryDate', $input) ? $this->deliveryDate($input['deliveryDate'], null) : null,
                 ]);
                 DB::table('order_items')->insert(array_map(fn ($line) => $line + ['order_id' => $orderId], $lines));
