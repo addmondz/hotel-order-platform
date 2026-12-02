@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Http\Controllers\OrderDeskController;
 use App\Models\User;
 use App\Support\Money;
 use Carbon\CarbonImmutable;
@@ -203,7 +204,12 @@ class DemoSeeder extends Seeder
         $id = DB::table('orders')->insertGetId([
             'customer_id' => $customer['id'], 'customer_name' => $customer['name'], 'customer_phone' => $customer['phone'],
             'customer_code' => $customer['code'], 'customer_address' => $customer['address'],
-            'status' => $status, 'source' => $portal ? 'portal' : 'staff', 'notes' => $notes, 'portal_notes' => $portal ? $notes : null,
+            // Stored status (round 9 flow); unpaid invoices stay invoiced, paid ones count as completed.
+            'status' => match ($state) {
+                'open' => 'pending', 'paid' => 'completed', 'partial' => 'partial_paid', 'unpaid' => 'invoiced', default => $status
+            },
+            'share_token' => OrderDeskController::newShareToken(),
+            'source' => $portal ? 'portal' : 'staff', 'notes' => $notes, 'portal_notes' => $portal ? $notes : null,
             'total' => $total, 'created_at' => $created, 'updated_at' => $created,
             'created_by' => $creatorId, 'updated_by' => $ownerId, 'revision' => $status === 'open' ? 1 : 2,
         ]);

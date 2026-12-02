@@ -98,5 +98,20 @@
  "active must be true, false or all.": "active harus true, false, atau all.",
  "scope must be orders or invoices.": "scope harus orders atau invoices.",
  "sort must be newest or oldest.": "sort harus newest atau oldest.",
- "Reason": "Alasan"
+ "Reason": "Alasan",
+ "Enter a unit price for every item before sending the invoice.": "Isi harga satuan untuk semua barang sebelum mengirim invoice.",
+ "Enter a unit price for every item on an invoiced order.": "Isi harga satuan untuk semua barang pada pesanan yang sudah ditagih.",
+ "Enter a username of 3 to 64 characters.": "Isi nama pengguna 3 sampai 64 karakter.",
+ "Enter a valid email address or leave it empty.": "Isi alamat email yang valid atau kosongkan.",
+ "Only invoiced or packed orders can be shipped.": "Hanya pesanan yang sudah ditagih atau dikemas yang bisa dikirim.",
+ "Only pending orders can be cancelled.": "Hanya pesanan berstatus menunggu yang bisa dibatalkan.",
+ "Only pending orders can be invoiced.": "Hanya pesanan berstatus menunggu yang bisa ditagih.",
+ "Only shipped, partly paid or completed orders can be refunded.": "Hanya pesanan yang sudah dikirim, dibayar sebagian, atau selesai yang bisa dikembalikan dananya.",
+ "Packed must be true or false.": "Status dikemas harus true atau false.",
+ "Refunded orders can’t be edited.": "Pesanan yang sudah dikembalikan dananya tidak bisa diubah.",
+ "That email address is already in use.": "Alamat email itu sudah dipakai.",
+ "This order already has an invoice. Void the invoice instead.": "Pesanan ini sudah punya faktur. Batalkan fakturnya.",
+ "This order has been shipped or closed, so packing can no longer change.": "Pesanan ini sudah dikirim atau ditutup, jadi centang kemas tidak bisa diubah lagi.",
+ "This order was just changed. Reload the page and try again.": "Pesanan ini baru saja diubah. Muat ulang halaman lalu coba lagi.",
+ "Use only letters, numbers, dots, underscores, or hyphens in the username.": "Nama pengguna hanya boleh berisi huruf, angka, titik, garis bawah, atau tanda hubung."
 }
