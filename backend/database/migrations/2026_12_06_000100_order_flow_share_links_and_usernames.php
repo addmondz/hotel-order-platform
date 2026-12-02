@@ -15,7 +15,8 @@ use Illuminate\Support\Str;
  *
  * Existing statuses: open → pending; invoiced → completed when fully paid,
  * partial_paid when partly paid, otherwise invoiced; cancelled stays.
- * Old invoice numbers (INV-000081) are kept.
+ * Old invoice numbers (INV-000081) are kept. orders.delivery_date is the optional
+ * delivery date a hotel asks for on the confirm step.
  */
 return new class extends Migration
 {
@@ -29,6 +30,8 @@ return new class extends Migration
         Schema::table('orders', function (Blueprint $table) {
             $table->string('share_token', 16)->nullable()->unique();
             $table->dateTime('shipped_at')->nullable();
+            // Optional delivery date the hotel asks for when confirming an order.
+            $table->date('delivery_date')->nullable();
         });
         Schema::table('order_events', function (Blueprint $table) {
             // Ticks and status changes from a public share link have no signed-in user.
@@ -81,7 +84,7 @@ return new class extends Migration
         });
         Schema::table('orders', function (Blueprint $table) {
             $table->dropUnique(['share_token']);
-            $table->dropColumn(['share_token', 'shipped_at']);
+            $table->dropColumn(['share_token', 'shipped_at', 'delivery_date']);
         });
         Schema::table('order_items', function (Blueprint $table) {
             $table->dropColumn('packed_at');

@@ -3,6 +3,7 @@
 use App\Http\Controllers\HotelPortalAccountController;
 use App\Http\Controllers\HotelPortalController;
 use App\Http\Controllers\OrderDeskController;
+use App\Http\Controllers\PackingLinkController;
 use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\PublicOrderController;
 use App\Http\Controllers\SettingsController;
@@ -25,6 +26,7 @@ foreach ([
     '/customer/transactions',
     '/customer/cart',
     '/customer/account',
+    '/customer/invoices',
     '/admin',
     '/admin/orders',
     '/admin/hotels',
@@ -36,7 +38,8 @@ foreach ([
     Route::get($path, $spa);
 }
 // Public order page from a share link (no sign-in). The id is random, not the order number.
-Route::get('/o/{token}', $spa)->where('token', '[A-Za-z0-9]{8,16}')->middleware('throttle:60,1');
+Route::get('/o/{token}', fn () => $spa()->withHeaders(['X-Robots-Tag' => 'noindex, nofollow, noarchive', 'Referrer-Policy' => 'no-referrer']))
+    ->where('token', '[A-Za-z0-9]{8,16}')->middleware('throttle:60,1');
 Route::redirect('/login', '/');
 // Brand icons are generated into public/dist by the frontend build; browsers ask for them at the root.
 foreach (['/favicon.ico' => 'favicon.ico', '/apple-touch-icon.png' => 'apple-touch-icon.png', '/apple-touch-icon-precomposed.png' => 'apple-touch-icon.png'] as $url => $file) {
@@ -70,6 +73,9 @@ Route::prefix('api')->group(function () {
         Route::get('/orders/{id}', [HotelPortalController::class, 'show'])->whereNumber('id');
         Route::put('/orders/{id}', [HotelPortalController::class, 'update'])->whereNumber('id');
         Route::get('/transactions', [TransactionController::class, 'portal']);
+        Route::get('/summary', [HotelPortalController::class, 'summary']);
+        Route::get('/invoices', [HotelPortalController::class, 'invoices']);
+        Route::get('/invoices/{id}', [HotelPortalController::class, 'invoice'])->whereNumber('id');
     });
 
     Route::middleware(['auth', 'account.role:staff'])->group(function () {
@@ -97,6 +103,9 @@ Route::prefix('api')->group(function () {
         Route::get('/orders/{id}', [OrderDeskController::class, 'showOrder'])->whereNumber('id');
         Route::put('/orders/{id}', [OrderDeskController::class, 'updateOrder'])->whereNumber('id');
         Route::get('/orders/{id}/history', [OrderDeskController::class, 'orderHistory'])->whereNumber('id');
+        Route::get('/orders/{id}/packing-link', [PackingLinkController::class, 'show'])->whereNumber('id');
+        Route::post('/orders/{id}/packing-link', [PackingLinkController::class, 'store'])->whereNumber('id');
+        Route::delete('/orders/{id}/packing-link', [PackingLinkController::class, 'destroy'])->whereNumber('id');
         Route::post('/orders/{id}/invoice', [OrderDeskController::class, 'invoiceOrder'])->whereNumber('id');
         Route::post('/orders/{id}/cancel', [OrderDeskController::class, 'cancelOrder'])->whereNumber('id');
         Route::post('/orders/{id}/ship', [OrderDeskController::class, 'shipOrder'])->whereNumber('id');

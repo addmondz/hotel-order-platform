@@ -113,5 +113,8 @@
  "This order already has an invoice. Void the invoice instead.": "Pesanan ini sudah punya faktur. Batalkan fakturnya.",
  "This order has been shipped or closed, so packing can no longer change.": "Pesanan ini sudah dikirim atau ditutup, jadi centang kemas tidak bisa diubah lagi.",
  "This order was just changed. Reload the page and try again.": "Pesanan ini baru saja diubah. Muat ulang halaman lalu coba lagi.",
- "Use only letters, numbers, dots, underscores, or hyphens in the username.": "Nama pengguna hanya boleh berisi huruf, angka, titik, garis bawah, atau tanda hubung."
+ "Use only letters, numbers, dots, underscores, or hyphens in the username.": "Nama pengguna hanya boleh berisi huruf, angka, titik, garis bawah, atau tanda hubung.",
+ "Choose a valid delivery date.": "Pilih tanggal kirim yang valid.",
+ "The delivery date must be between tomorrow and 90 days from today.": "Tanggal kirim harus antara besok dan 90 hari dari hari ini.",
+ "Unknown status filter.": "Filter status tidak dikenal."
 }
