@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -29,6 +30,27 @@ class OrderFlow
 
     /** Orders staff and hotels can still edit. */
     public const EDITABLE = ['pending', 'invoiced', 'packed', 'shipped', 'partial_paid', 'completed'];
+
+    /** Orders that no longer need packing: their packing link stops working. */
+    public const LINK_CLOSED = ['completed', 'refunded', 'cancelled'];
+
+    /** A packing link lives this many days from its creation or renewal (new link, rotate, regenerate). */
+    public const LINK_DAYS = 14;
+
+    public static function linkExpiry(): string
+    {
+        return now('UTC')->addDays(self::LINK_DAYS)->toDateTimeString();
+    }
+
+    /** True while the link works: it has a token, the order is not closed and the expiry has not passed. */
+    public static function linkActive(?string $token, string $status, ?string $expiresAt): bool
+    {
+        if ($token === null || in_array($status, self::LINK_CLOSED, true) || $expiresAt === null) {
+            return false;
+        }
+
+        return CarbonImmutable::parse($expiresAt, 'UTC')->isFuture();
+    }
 
     public static function billed(string $status): bool
     {
