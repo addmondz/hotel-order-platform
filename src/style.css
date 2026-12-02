@@ -989,6 +989,11 @@ td.amount { text-align: right; }
   .od-acts.pair { display: flex; flex-wrap: wrap; justify-content: flex-end; }
   .od-acts.pair > .secondary, .od-acts.pair > .primary, .od-acts.pair > .print-split, .od-acts.pair .print-split-main, .od-acts.pair .print-split-toggle { min-height: 48px; }
   .od-acts.compact { flex-wrap: nowrap; }
+  .inv-head-r .od-acts.compact { width: max-content; max-width: 100%; }
+  .inv-head-r .od-acts.compact > .secondary, .inv-head-r .od-acts.compact > .print-split { flex: 0 0 auto; padding: 0 10px; }
+  .inv-head-r .od-acts.compact .print-split-main { padding: 0 10px; }
+  .inv-head-r .od-acts.compact .print-split-main .icon { display: inline-flex; }
+  .inv-head-r .od-acts.compact .print-split-toggle { width: 36px; min-width: 36px; }
   .pl-ics { grid-template-columns: repeat(4, 72px); justify-content: start; max-width: 320px; }
   .danger-zone { max-width: none; }
   .danger-zone .dz-row { display: flex; align-items: center; justify-content: flex-end; gap: 16px; }
