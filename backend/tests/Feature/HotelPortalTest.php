@@ -41,18 +41,19 @@ class HotelPortalTest extends TestCase
             ->assertOk()
             ->assertExactJson([
                 'hotel' => ['id' => $first, 'name' => 'First Hotel'],
-                'products' => [['id' => $product, 'name' => 'Rice', 'sku' => 'RICE', 'legacySku' => null, 'units' => [['unit' => 'kg', 'price' => 9]]]],
+                'products' => [['id' => $product, 'name' => 'Rice', 'sku' => 'RICE', 'legacySku' => null, 'units' => [['unit' => 'kg']]]], // no prices for hotels
             ]);
         $result = $this->postJson('/api/portal/orders', [
             'customerId' => $second, 'status' => 'invoiced', 'source' => 'staff', 'notes' => 'Deliver to service entrance',
             'items' => [['productId' => $product, 'unit' => 'kg', 'quantity' => 1.5, 'unitPrice' => 0.01]],
         ])->assertCreated()
-            ->assertJsonPath('customerId', $first)->assertJsonPath('items.0.unitPrice', 9)
-            ->assertJsonPath('total', 13.5)->assertJsonPath('status', 'open')->assertJsonPath('source', 'portal')
+            ->assertJsonPath('customerId', $first)->assertJsonPath('items.0.unitPrice', null)
+            ->assertJsonPath('total', null)->assertJsonPath('status', 'pending')->assertJsonPath('source', 'portal')
             ->assertJsonPath('notes', 'Deliver to service entrance')->assertJsonMissingPath('createdBy')
             ->assertJsonMissingPath('updatedBy')->assertJsonMissingPath('issuedBy')->json();
         $id = $result['id'];
-        $this->assertDatabaseHas('orders', ['id' => $id, 'customer_id' => $first, 'created_by' => $owner->id, 'source' => 'portal', 'total' => 1350]);
+        $this->assertDatabaseHas('orders', ['id' => $id, 'customer_id' => $first, 'created_by' => $owner->id, 'source' => 'portal', 'total' => 0]);
+        $this->assertDatabaseHas('order_items', ['order_id' => $id, 'unit_price' => null, 'line_total' => null]);
         $this->assertDatabaseHas('order_events', ['order_id' => $id, 'user_id' => $owner->id, 'action' => 'created']);
         $this->getJson('/api/portal/orders')->assertOk()->assertJsonCount(1)->assertJsonPath('0.id', $id);
 

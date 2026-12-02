@@ -30,7 +30,7 @@ class OrderDeskTest extends TestCase
         ];
         $draft = $this->postJson('/api/orders', ['customerId' => $hotel, 'items' => $items])
             ->assertCreated()
-            ->assertJsonPath('status', 'open')
+            ->assertJsonPath('status', 'pending')
             ->assertJsonPath('total', 213.63)
             ->assertJsonPath('createdBy', 'manager')
             ->json();
@@ -53,7 +53,7 @@ class OrderDeskTest extends TestCase
         $this->postJson("/api/orders/{$order}/invoice", ['revision' => $draft['revision']])->assertConflict();
         $issued = $this->postJson("/api/orders/{$order}/invoice", ['revision' => $edited['revision']])
             ->assertOk()->assertJsonPath('status', 'invoiced')->assertJsonPath('issuedBy', 'clerk')->json();
-        $this->assertMatchesRegularExpression('/^INV-\d{6,}$/', $issued['invoiceNumber']);
+        $this->assertMatchesRegularExpression('/^SL \d{6} \d{4}$/', $issued['invoiceNumber']);
         $this->assertNotFalse(strtotime($issued['issuedAt']));
         $this->assertDatabaseHas('orders', ['id' => $order, 'issued_by' => $otherStaff->id, 'invoice_number' => $issued['invoiceNumber'], 'status' => 'invoiced']);
 

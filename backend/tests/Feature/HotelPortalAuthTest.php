@@ -80,14 +80,16 @@ class HotelPortalAuthTest extends TestCase
         $this->putJson($endpoint, ['username' => 'Manager@example.test'])->assertUnprocessable();
         $this->putJson($endpoint, ['username' => 'test.staff', 'password' => 'hotel-test-password'])
             ->assertUnprocessable();
-        $this->putJson($endpoint, ['username' => 'Manager@example.test', 'password' => 'hotel-test-password'])
-            ->assertExactJson(['account' => ['username' => 'manager@example.test']]);
+        // Usernames only (round 9): an email address is not a username, but can be saved as the email.
+        $this->putJson($endpoint, ['username' => 'Manager@example.test', 'password' => 'hotel-test-password'])->assertUnprocessable();
+        $this->putJson($endpoint, ['username' => 'Manager.Hotel', 'password' => 'hotel-test-password', 'email' => 'Manager@Example.test'])
+            ->assertExactJson(['account' => ['username' => 'manager.hotel', 'email' => 'manager@example.test']]);
         $account = User::where('customer_id', $hotel)->firstOrFail();
         $this->assertTrue(Hash::check('hotel-test-password', $account->password));
-        $this->putJson("/api/customers/{$other}/portal-account", ['username' => 'manager@example.test', 'password' => 'hotel-test-password'])
+        $this->putJson("/api/customers/{$other}/portal-account", ['username' => 'manager.hotel', 'password' => 'hotel-test-password'])
             ->assertUnprocessable();
-        $this->putJson($endpoint, ['username' => 'updated@example.test'])
-            ->assertExactJson(['account' => ['username' => 'updated@example.test']]);
+        $this->putJson($endpoint, ['username' => 'updated.hotel'])
+            ->assertExactJson(['account' => ['username' => 'updated.hotel', 'email' => 'manager@example.test']]);
         $this->assertTrue(Hash::check('hotel-test-password', $account->refresh()->password));
         $this->assertSame(1, User::where('customer_id', $hotel)->count());
     }

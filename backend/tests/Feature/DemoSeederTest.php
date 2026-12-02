@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use App\Support\OrderFlow;
 use Database\Seeders\DemoSeeder;
 use Database\Seeders\OwnerSeeder;
 use Illuminate\Database\QueryException;
@@ -67,7 +68,7 @@ class DemoSeederTest extends TestCase
 
         $this->actingAs($owner);
         $summary = $this->getJson('/api/orders/summary')->assertOk()->json();
-        foreach (['open', 'invoiced', 'partial', 'paid', 'cancelled'] as $state) {
+        foreach (['pending', 'invoiced', 'partial_paid', 'completed', 'cancelled'] as $state) {
             $this->assertGreaterThan(0, $summary['orders']['counts'][$state], "No {$state} demo orders.");
         }
         $this->assertSame(DemoSeeder::ORDER_COUNT, $summary['orders']['counts']['all']);
@@ -86,7 +87,7 @@ class DemoSeederTest extends TestCase
             $this->assertSame($total, (int) $order->total);
             $paid = (int) DB::table('invoice_payments')->where('order_id', $order->id)->sum('amount');
             $this->assertLessThanOrEqual((int) $order->total, $paid);
-            if ($order->status === 'invoiced') {
+            if (OrderFlow::billed($order->status)) {
                 $this->assertSame(sprintf('INV-%06d', $order->id), $order->invoice_number);
                 $this->assertNotNull($order->issued_at);
             } else {
