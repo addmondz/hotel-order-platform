@@ -23,7 +23,7 @@ import ListFooter from './ui/ListFooter.vue'
 import Toast from './ui/Toast.vue'
 import OrderHistory from './ui/OrderHistory.vue'
 import VoidSheet from './ui/VoidSheet.vue'
-import PrintButton from './print/PrintButton.vue'
+import OrderDetailActions from './ui/OrderDetailActions.vue'
 import { printNota, setActiveNota } from './print/printNota'
 import { isDesktop, usePaged } from './ui/usePaged'
 import { useScrolled } from './ui/useScrolled'
@@ -928,7 +928,6 @@ async function currencyChanged() {
         <p class="mini" aria-hidden="true">{{ pageTitle }}</p>
         <div class="acts">
           <button v-if="hasSearch" class="icon-button" type="button" :aria-label="t('Search')" @click="focusSearch"><Icon name="search" :size="22" /></button>
-          <button v-if="printable" class="icon-button" type="button" :disabled="printing" :aria-label="t('Print invoice')" @click="printInvoice()"><Icon name="print" :size="22" /></button>
         </div>
       </header>
 
@@ -942,13 +941,6 @@ async function currencyChanged() {
         </div>
         <div class="page-actions">
           <button v-if="createAction" class="primary desktop-only" :disabled="busy" type="button" @click="createAction.run()"><Icon name="plus" /> {{ createAction.label }}</button>
-          <!-- Order detail (desktop): Edit, Share/export, then the primary action (Generate invoice or Print invoice). -->
-          <template v-if="savedOrder">
-            <button v-if="canEditOrder" class="secondary desktop-only" type="button" :disabled="busy" @click="editOrder"><Icon name="edit" /> {{ t('Edit order') }}</button>
-            <button v-if="savedOrder.status === 'pending'" class="primary desktop-only" type="button" :disabled="busy" @click="askMoveOrder('invoice')"><Icon name="file" /> {{ t('Send invoice') }}</button>
-            <button v-if="savedOrder.status === 'invoiced' || savedOrder.status === 'packed'" class="secondary desktop-only" type="button" :disabled="busy" @click="askMoveOrder('ship')"><Icon name="arrow" /> {{ t('Mark shipped') }}</button>
-          </template>
-          <PrintButton v-if="printable" class="desktop-only" :busy="printing" @print="printInvoice" />
         </div>
       </header>
       <div v-if="error && !orderSheet && !confirm" class="alert error" role="alert">{{ error }}</div>
@@ -1067,15 +1059,21 @@ async function currencyChanged() {
 
       <!-- Order detail -->
       <template v-else-if="savedOrder">
-        <section class="panel document" :class="{ 'print-document': savedBilled }">
+        <section class="panel document" :class="{ 'print-document': savedBilled, 'is-inv': savedBilled }">
           <header class="document-head">
-            <div>
-              <div class="eyebrow">{{ savedBilled ? t('INVOICE') : t('ORDER SUMMARY') }}</div>
-              <h2>{{ savedOrder.invoiceNumber || orderCode(savedOrder.id) }}</h2>
-              <p>{{ savedOrder.issuedAt ? t('Issued {date}', { date: date(savedOrder.issuedAt) }) : t('Entered {date}', { date: date(savedOrder.createdAt) }) }}</p>
-              <p v-if="savedOrder.revisedAt" class="revised-note">{{ t('Revised {date}', { date: date(savedOrder.revisedAt) }) }}</p>
+            <div class="inv-head-l">
+              <div class="inv-title">
+                <div class="eyebrow">{{ savedBilled ? t('Invoice') : t('Order') }}</div>
+                <h2>{{ savedOrder.invoiceNumber || orderCode(savedOrder.id) }}</h2>
+                <p>{{ savedOrder.issuedAt ? t('Issued {date}', { date: date(savedOrder.issuedAt) }) : t('Entered {date}', { date: date(savedOrder.createdAt) }) }}</p>
+                <p v-if="savedOrder.revisedAt" class="revised-note">{{ t('Revised {date}', { date: date(savedOrder.revisedAt) }) }}</p>
+              </div>
+              <span class="badge" :class="'b-' + savedState">{{ stateLabel(savedState) }}</span>
             </div>
-            <span class="badge" :class="'b-' + savedState">{{ stateLabel(savedState) }}</span>
+            <div class="inv-head-r no-print">
+              <OrderDetailActions :can-edit="canEditOrder" :can-send="savedOrder.status === 'pending'" :can-ship="savedOrder.status === 'invoiced' || savedOrder.status === 'packed'" :printable="printable" :unpriced="unpriced(savedOrder)" :busy="busy" :printing="printing" @edit="editOrder" @invoice="askMoveOrder('invoice')" @ship="askMoveOrder('ship')" @print="printInvoice" />
+              <p v-if="savedOrder.status === 'pending' && unpriced(savedOrder)" class="hint-np">{{ t('{n} items have no price yet', { n: unpriced(savedOrder) }) }}</p>
+            </div>
           </header>
           <div v-if="savedBilled || savedOrder.customerPhone" class="document-parties">
             <div v-if="savedBilled"><span>{{ t('From') }}</span><strong>{{ sellerName }}</strong><span v-if="sellerAddress" class="seller-address">{{ sellerAddress }}</span></div>
@@ -1085,31 +1083,27 @@ async function currencyChanged() {
           <div class="table-wrap wide-only"><table>
             <thead><tr><th>{{ t('Item') }}</th><th>{{ t('Unit') }}</th><th class="right">{{ t('Quantity') }}</th><th class="right">{{ t('Unit price') }}</th><th class="right">{{ t('Amount') }}</th></tr></thead>
             <tbody><tr v-for="(l, i) in savedOrder.items" :key="i">
-              <td>{{ l.productName }}</td><td>{{ l.unit }}</td><td class="right">{{ quantity(l.quantity) }}</td><td class="right amount">{{ priceText(l.unitPrice) }}</td><td class="right amount">{{ priceText(l.lineTotal) }}</td>
+              <td>{{ l.productName }}</td><td>{{ l.unit }}</td><td class="right">{{ quantity(l.quantity) }}</td><td class="right amount"><span v-if="l.unitPrice == null" class="dash">—</span><template v-else>{{ money(l.unitPrice) }}</template></td><td class="right amount"><span v-if="l.lineTotal == null" class="dash">—</span><template v-else>{{ money(l.lineTotal) }}</template></td>
             </tr></tbody>
           </table></div>
           <div class="lines narrow-only">
             <div class="panel-head"><span>{{ t('Items') }}</span><span>{{ savedOrder.items.length }}</span></div>
-            <div v-for="(l, i) in savedOrder.items" :key="i" class="line"><div><div class="n">{{ l.productName }}</div><div class="q">{{ quantity(l.quantity) }} × {{ priceText(l.unitPrice) }} / {{ l.unit }}</div></div><div class="a">{{ priceText(l.lineTotal) }}</div></div>
+            <div v-for="(l, i) in savedOrder.items" :key="i" class="line"><div><div class="n">{{ l.productName }}</div><div class="q">{{ quantity(l.quantity) }} × <span v-if="l.unitPrice == null" class="dash">—</span><template v-else>{{ money(l.unitPrice) }}</template> / {{ l.unit }}</div></div><div class="a"><span v-if="l.lineTotal == null" class="dash">—</span><template v-else>{{ money(l.lineTotal) }}</template></div></div>
           </div>
-          <div class="order-total"><span>{{ t('Total') }}</span><strong>{{ money(savedOrder.total) }}</strong></div>
-          <p v-if="unpriced(savedOrder)" class="alert warn no-print" role="note">{{ t('{n} items have no price yet. Edit the order and type every price before sending the invoice.', { n: unpriced(savedOrder) }) }}</p>
+          <div class="order-total"><span>{{ t('Total') }}</span><strong v-if="unpriced(savedOrder)" class="wait">{{ t('Waiting for prices') }}</strong><strong v-else>{{ money(savedOrder.total) }}</strong></div>
           <template v-if="Number(savedOrder.overpaid) > 0">
             <div class="order-total paid-line"><span>{{ t('Received') }}</span><strong>{{ money(savedOrder.paidTotal) }}</strong></div>
             <div class="order-total paid-line credit-line"><span>{{ t('Overpaid') }} · {{ t('credit') }}</span><strong class="credit-text">{{ money(savedOrder.overpaid) }}</strong></div>
           </template>
           <p v-if="savedOrder.notes && !savedBilled" class="document-notes"><strong>{{ t('Notes') }}</strong><br>{{ savedOrder.notes }}</p>
           <p v-if="savedOrder.deliveryDate" class="document-notes no-print"><strong>{{ t('Requested delivery date') }}</strong><br>{{ day(savedOrder.deliveryDate) }}</p>
+          <div class="card-acts-m no-print">
+            <p v-if="savedOrder.status === 'pending' && unpriced(savedOrder)" class="hint-np">{{ t('{n} items have no price yet', { n: unpriced(savedOrder) }) }}</p>
+            <OrderDetailActions :can-edit="canEditOrder" :can-send="savedOrder.status === 'pending'" :can-ship="savedOrder.status === 'invoiced' || savedOrder.status === 'packed'" :printable="printable" :unpriced="unpriced(savedOrder)" :busy="busy" :printing="printing" @edit="editOrder" @invoice="askMoveOrder('invoice')" @ship="askMoveOrder('ship')" @print="printInvoice" />
+          </div>
         </section>
         <p v-if="savedOrder.status === 'cancelled' && savedOrder.voidedAt" class="lock-note void-banner no-print" role="note"><Icon name="alert" :size="18" /><span>{{ t('Invoice {number} was voided by {name} on {date}. Reason: {reason}', { number: savedOrder.invoiceNumber || orderCode(savedOrder.id), name: savedOrder.voidedBy || '—', date: date(savedOrder.voidedAt), reason: savedOrder.voidReason || '—' }) }}</span></p>
         <p v-else-if="savedOrder.status === 'cancelled'" class="lock-note no-print" role="note"><Icon name="alert" :size="18" /><span>{{ t('Cancelled orders can’t be edited or invoiced.') }}</span></p>
-        <!-- Order actions (phones): one group, same order as the desktop header; the primary action takes the full width. -->
-        <div class="order-actions no-print" role="group" :aria-label="t('Order actions')">
-          <button v-if="canEditOrder" class="secondary block" type="button" :disabled="busy" @click="editOrder"><Icon name="edit" /> {{ t('Edit order') }}</button>
-          <button v-if="savedOrder.status === 'pending'" class="primary block wide" type="button" :disabled="busy" @click="askMoveOrder('invoice')"><Icon name="file" /> {{ t('Send invoice') }}</button>
-          <button v-if="savedOrder.status === 'invoiced' || savedOrder.status === 'packed'" class="secondary block" type="button" :disabled="busy" @click="askMoveOrder('ship')"><Icon name="arrow" /> {{ t('Mark shipped') }}</button>
-          <PrintButton v-if="printable" class="wide" block :busy="printing" @print="printInvoice" />
-        </div>
         <PackingLinkCard :key="savedOrder.id" :order="savedOrder" @sign-in-needed="sessionEnded" />
         <InvoicePayments v-if="savedBilled" :key="savedOrder.id + ':' + savedOrder.revision" :order-id="savedOrder.id" @sign-in-needed="sessionEnded" @changed="paymentsChanged" />
         <section v-if="savedOrder.createdBy" class="panel activity-summary no-print" :aria-label="t('Staff activity')">
@@ -1120,16 +1114,20 @@ async function currencyChanged() {
         </section>
         <OrderHistory :key="'h' + savedOrder.id + ':' + savedOrder.revision" :order-id="savedOrder.id" @sign-in-needed="sessionEnded" />
         <div v-if="savedOrder.status === 'pending' && !savedOrder.invoiceNumber" class="danger-zone no-print">
-          <p>{{ t('Cancelling removes this order from invoicing. You can’t undo it.') }}</p>
-          <button class="danger-outline block" type="button" :disabled="busy" @click="askMoveOrder('cancel')"><Icon name="trash" /> {{ t('Cancel order') }}</button>
+          <div class="dz-row">
+            <p>{{ t('Cancelling removes this order from invoicing. You can’t undo it.') }}</p>
+            <button class="danger-outline" type="button" :disabled="busy" @click="askMoveOrder('cancel')"><Icon name="trash" /> {{ t('Cancel order') }}</button>
+          </div>
         </div>
         <div v-else-if="savedBilled || (savedOrder.status === 'pending' && savedOrder.invoiceNumber)" class="danger-zone no-print">
-          <template v-if="['shipped', 'partial_paid', 'completed'].includes(savedOrder.status)">
+          <div v-if="['shipped', 'partial_paid', 'completed'].includes(savedOrder.status)" class="dz-row">
             <p>{{ t('Goods returned or money given back? Mark the order as refunded. You can’t undo it.') }}</p>
-            <button class="danger-outline block" type="button" :disabled="busy" @click="askMoveOrder('refund')"><Icon name="trash" /> {{ t('Mark refunded') }}</button>
-          </template>
-          <p>{{ t('Issued by mistake? Voiding cancels this invoice and keeps its number in the records. You can’t undo it.') }}</p>
-          <button class="danger-outline block" type="button" :disabled="busy" @click="askVoidInvoice"><Icon name="trash" /> {{ t('Void invoice') }}</button>
+            <button class="danger-outline" type="button" :disabled="busy" @click="askMoveOrder('refund')"><Icon name="trash" /> {{ t('Mark refunded') }}</button>
+          </div>
+          <div class="dz-row">
+            <p>{{ t('Issued by mistake? Voiding cancels this invoice and keeps its number in the records. You can’t undo it.') }}</p>
+            <button class="danger-outline" type="button" :disabled="busy" @click="askVoidInvoice"><Icon name="trash" /> {{ t('Void invoice') }}</button>
+          </div>
         </div>
         <VoidSheet :open="voidingInvoice" :busy="busy" :error="voidInvoiceError" :title="t('Void invoice {number}?', { number: savedOrder.invoiceNumber || '' })" :confirm-label="t('Void invoice')"
           :message="t('{customer} · {total}. The invoice becomes cancelled; its number is not reused.', { customer: savedOrder.customerName, total: money(savedOrder.total) })"
