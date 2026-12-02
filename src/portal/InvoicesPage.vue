@@ -84,16 +84,16 @@ function tabKey(e, i) {
         </ul>
         <div class="pt-invt table-wrap">
           <table class="dt">
-            <thead><tr><th>{{ t('Invoice') }}</th><th>{{ t('Issued') }}</th><th>{{ t('Status') }}</th><th class="right">{{ t('Total') }}</th><th class="right">{{ t('Amount paid') }}</th><th class="right">{{ t('Balance') }}</th><th><span class="sr-only">{{ t('Open') }}</span></th></tr></thead>
+            <thead><tr><th>{{ t('Invoice') }}</th><th>{{ t('Issued') }}</th><th>{{ t('Status') }}</th><th class="num">{{ t('Total') }}</th><th class="num">{{ t('Amount paid') }}</th><th class="num">{{ t('Balance') }}</th><th><span class="sr-only">{{ t('Open') }}</span></th></tr></thead>
             <tbody>
-              <tr v-for="inv in list.items.value" :key="inv.id" class="row-link" @click="open(inv)">
-                <td><a :href="'/customer/invoices?invoice=' + inv.id" @click.prevent>{{ inv.invoiceNumber }}</a></td>
+              <tr v-for="inv in list.items.value" :key="inv.id">
+                <td><a class="row-link" :href="'/customer/invoices?invoice=' + inv.id" @click.prevent="open(inv)">{{ inv.invoiceNumber }}</a></td>
                 <td>{{ date(inv.issuedAt) }}</td>
                 <td><span class="badge" :class="payBadge(inv.paymentStatus)">{{ payLabel(inv.paymentStatus) }}</span></td>
-                <td class="right money">{{ money(inv.total) }}</td>
-                <td class="right money">{{ money(inv.paidTotal) }}</td>
-                <td class="right money" :class="{ 'due-text': Number(inv.balance) > 0, 'credit-text': isCredit(inv) }">{{ isCredit(inv) ? '+' + money(inv.overpaid) : money(inv.balance) }}</td>
-                <td class="right"><Icon name="arrow" :size="18" /></td>
+                <td class="num"><span class="money">{{ money(inv.total) }}</span></td>
+                <td class="num"><span class="money">{{ money(inv.paidTotal) }}</span></td>
+                <td class="num"><span class="money" :class="{ 'due-text': Number(inv.balance) > 0, 'credit-text': isCredit(inv) }">{{ isCredit(inv) ? '+' + money(inv.overpaid) : money(inv.balance) }}</span></td>
+                <td class="num"><Icon name="arrow" :size="18" /></td>
               </tr>
             </tbody>
           </table>
