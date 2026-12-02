@@ -1,7 +1,7 @@
 <script setup>
 import { ref } from 'vue'
 import { api } from '../api'
-import { dateTime, day, money, quantity } from '../format'
+import { dateTime, day, money, quantity, stateLabel } from '../format'
 import { t } from '../i18n'
 
 // Change history for one order: who did what and when, and for edits the
@@ -11,7 +11,9 @@ const emit = defineEmits(['sign-in-needed'])
 const rows = ref(null)
 const loading = ref(false)
 const error = ref('')
-const actions = { created: 'Created', edited: 'Edited', invoiced: 'Invoice issued', cancelled: 'Cancelled', voided: 'Invoice voided', payment_recorded: 'Payment recorded', payment_voided: 'Payment voided' }
+const actions = { created: 'Created', edited: 'Edited', invoiced: 'Invoice issued', cancelled: 'Cancelled', voided: 'Invoice voided', payment_recorded: 'Payment recorded', payment_voided: 'Payment voided', shipped: 'Marked shipped', refunded: 'Marked refunded' }
+// Automatic moves (packing ticks, payments after shipping) read "Status: Packed".
+const title = row => row.changes?.automatic ? t('Status: {status}', { status: stateLabel(row.changes.to) }) : t(actions[row.action] || row.action)
 
 async function load() {
   if (loading.value || rows.value) return
@@ -28,12 +30,13 @@ async function load() {
 }
 const toggled = e => { if (e.target.open) load() }
 
-const lineText = l => `${quantity(l.quantity)} ${l.unit} × ${money(l.unitPrice)}`
+const lineText = l => `${quantity(l.quantity)} ${l.unit} × ${l.unitPrice == null ? '—' : money(l.unitPrice)}`
 // Turn one edit's changes into readable lines: "Total: Rp 504.000 → Rp 360.000".
 function describe(changes) {
   if (!changes) return []
   const out = []
   if (changes.customer) out.push({ label: t('Customer'), before: changes.customer.before, after: changes.customer.after })
+  if (changes.status && changes.status.before !== undefined) out.push({ label: t('Status'), before: stateLabel(changes.status.before), after: stateLabel(changes.status.after) })
   if (changes.notes) out.push({ label: t('Notes'), before: changes.notes.before || '—', after: changes.notes.after || '—' })
   if (changes.items) {
     const key = l => l.product + '\u0000' + l.unit
@@ -69,7 +72,7 @@ function facts(row) {
     <div v-else-if="error" class="alert error" role="alert">{{ error }}</div>
     <ol v-else-if="rows" class="history-list">
       <li v-for="(row, i) in rows" :key="i">
-        <p class="history-head"><strong>{{ t(actions[row.action] || row.action) }}</strong> · {{ row.username }} · <time :datetime="row.happenedAt">{{ dateTime(row.happenedAt) }}</time>
+        <p class="history-head"><strong>{{ title(row) }}</strong> · {{ row.username || (row.changes?.automatic ? t('Automatic') : t('Packing link')) }} · <time :datetime="row.happenedAt">{{ dateTime(row.happenedAt) }}</time>
           <span v-if="row.changes?.invoiceNumber && row.action === 'edited'" class="muted"> · {{ t('after invoice {number}', { number: row.changes.invoiceNumber }) }}</span></p>
         <dl v-if="facts(row).length" class="history-changes">
           <div v-for="(f, j) in facts(row)" :key="j"><dt>{{ f.label }}</dt><dd>{{ f.value }}</dd></div>
