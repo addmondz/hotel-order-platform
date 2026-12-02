@@ -167,15 +167,17 @@ class OrderEditAfterInvoiceTest extends TestCase
         $this->putJson('/api/orders/999999', [])->assertNotFound();
     }
 
-    public function test_hotel_accounts_have_no_order_edit_route(): void
+    public function test_hotel_accounts_edit_only_through_the_portal_route(): void
     {
         $hotel = $this->hotel('Hotel Kenanga Jakarta');
         $account = $this->staff('kenanga');
         DB::table('users')->where('id', $account->id)->update(['customer_id' => $hotel]);
         $this->actingAs($account->fresh());
-        foreach (['put', 'patch', 'delete'] as $method) {
+        foreach (['patch', 'delete'] as $method) {
             $this->json($method, '/api/portal/orders/1', [])->assertStatus(405);
         }
+        // Round 9: hotels edit their own orders (PUT); another hotel's or a missing order is a 404.
+        $this->json('put', '/api/portal/orders/1', [])->assertNotFound();
         $this->putJson('/api/orders/1', [])->assertForbidden();
         $this->putJson('/api/settings', ['currency' => 'MYR'])->assertForbidden();
         $this->getJson('/api/settings')->assertOk()->assertJsonPath('currency', 'IDR');
@@ -197,11 +199,11 @@ class OrderEditAfterInvoiceTest extends TestCase
         $this->assertCount(3, $page['items']);
         $this->assertSame(3, $page['items'][0]['id']);
         $this->getJson('/api/orders?limit=5&q=%230007')->assertJsonPath('total', 1)->assertJsonPath('items.0.id', 7);
-        $this->getJson('/api/orders?limit=5&status=open')->assertJsonPath('total', 23);
+        $this->getJson('/api/orders?limit=5&status=pending')->assertJsonPath('total', 23);
         $this->getJson('/api/orders?limit=5&status=paid')->assertJsonPath('total', 0);
         $this->getJson('/api/orders?limit=0')->assertStatus(422);
         $this->getJson('/api/orders?limit=101')->assertStatus(422);
-        $this->getJson('/api/orders/summary')->assertJsonPath('orders.counts.all', 23)->assertJsonPath('orders.open', 23)
+        $this->getJson('/api/orders/summary')->assertJsonPath('orders.counts.all', 23)->assertJsonPath('orders.pending', 23)
             ->assertJsonPath('orders.month', 23 * 42500);
         $this->getJson('/api/customers?limit=1&q=kenanga')->assertJsonPath('total', 1);
         $this->getJson('/api/products?limit=1&active=true')->assertJsonPath('total', 2)->assertJsonPath('counts.all', 2)->assertJsonCount(1, 'items');

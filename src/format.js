@@ -64,18 +64,31 @@ export const dateKey = value => value ? zoned('sv-SE', { year: 'numeric', month:
 export const orderCode = id => '#' + String(id).padStart(4, '0')
 export const quantity = q => Number(q).toLocaleString(intlLocale(), { maximumFractionDigits: 3 })
 
-// Display state for an order. "Paid" and "Partially paid" are derived from the
-// invoice payment totals; the stored order status stays open/invoiced/cancelled.
+// Order statuses in flow order (round 9). The status is stored on the server; "partial_paid"
+// and "completed" follow the payments once the order has shipped.
+export const ORDER_FLOW = ['pending', 'invoiced', 'packed', 'shipped', 'partial_paid', 'completed', 'refunded']
+// Statuses with a live invoice: payments allowed, balance shown.
+export const BILLED = ['invoiced', 'packed', 'shipped', 'partial_paid', 'completed']
+export const EDITABLE = ['pending', ...BILLED]
+export const isBilled = order => !!order && BILLED.includes(order.status)
+
 export function orderState(order) {
-  if (!order) return 'open'
-  if (order.status !== 'invoiced') return order.status
+  if (!order) return 'pending'
+  return order.status === 'open' ? 'pending' : order.status
+}
+// Payment state of a billed invoice (invoice list): due / partial / paid.
+export function paymentState(order) {
+  if (!isBilled(order)) return order?.status ?? ''
   const balance = Number(order.balance ?? order.total)
   const paid = Number(order.paidTotal ?? 0)
   if (order.balance != null && balance <= 0) return 'paid'
   if (paid > 0) return 'partial'
-  return 'invoiced'
+  return 'due'
 }
-const stateLabels = { open: 'Open', invoiced: 'Invoiced', partial: 'Partially paid', paid: 'Paid', cancelled: 'Cancelled' }
+const stateLabels = {
+  open: 'Pending', pending: 'Pending', invoiced: 'Invoiced', packed: 'Packed', shipped: 'Shipped', partial_paid: 'Partially paid',
+  completed: 'Completed', refunded: 'Refunded', cancelled: 'Cancelled', partial: 'Partially paid', paid: 'Paid', due: 'Unpaid',
+}
 export const stateLabel = state => t(stateLabels[state] || state)
 export { tn as plural } from './i18n'
 
@@ -84,7 +97,7 @@ export { tn as plural } from './i18n'
 export function balanceInfo(order) {
   const over = Number(order?.overpaid) || 0
   if (over > 0) return { kind: 'credit', amount: over }
-  if (order?.status === 'invoiced') {
+  if (isBilled(order)) {
     const due = Number(order.balance ?? order.total)
     if (due > 0) return { kind: 'due', amount: due }
   }

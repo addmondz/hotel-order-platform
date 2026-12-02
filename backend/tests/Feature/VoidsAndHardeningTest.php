@@ -83,8 +83,8 @@ class VoidsAndHardeningTest extends TestCase
         $this->postJson("/api/orders/{$order}/void", ['reason' => 'Dobel faktur', 'revision' => $revision + 99])->assertConflict();
 
         $voided = $this->postJson("/api/orders/{$order}/void", ['reason' => 'Dobel faktur', 'revision' => $revision])->assertOk()->json();
-        $this->assertSame(['cancelled', 'INV-'.str_pad((string) $order, 6, '0', STR_PAD_LEFT), 'Dobel faktur', 'manager'],
-            [$voided['status'], $voided['invoiceNumber'], $voided['voidReason'], $voided['voidedBy']]);
+        $this->assertSame(['cancelled', 'Dobel faktur', 'manager'], [$voided['status'], $voided['voidReason'], $voided['voidedBy']]);
+        $this->assertMatchesRegularExpression('/^SL \d{6} \d{4}$/', $voided['invoiceNumber'], 'The voided invoice keeps its number.');
         $this->assertNull($voided['balance']);
         $this->postJson("/api/orders/{$order}/void", ['reason' => 'x', 'revision' => $voided['revision']])->assertConflict();
         $this->postJson("/api/orders/{$order}/payments", ['amount' => '1000', 'paidOn' => '2026-12-01'])->assertConflict();
