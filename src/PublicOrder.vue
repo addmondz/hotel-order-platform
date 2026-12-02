@@ -1,8 +1,8 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import Icon from './Icon.vue'
-import { api } from './api'
-import { date, quantity, zoned } from './format'
+import { publicApi } from './api'
+import { quantity, zoned } from './format'
 import { intlLocale, t } from './i18n'
 
 // Public packing page, /o/<token> (SPEC §3). No sign in, no prices, no share controls:
@@ -12,7 +12,8 @@ import { intlLocale, t } from './i18n'
 // line is ticked, and back when one is unticked.
 const token = window.location.pathname.replace(/\/+$/, '').split('/').pop()
 const order = ref(null)
-const gone = ref(false)
+const gone = ref('')   // '' | 'invalid' (404) | 'inactive' (410: order closed or 14 days over)
+const fetchedAt = ref(null)
 const loadError = ref('')
 const loading = ref(true)
 const pending = ref(new Set())
@@ -26,7 +27,7 @@ const packed = computed(() => items.value.filter(i => i.packed).length)
 const left = computed(() => items.value.length - packed.value)
 const percent = computed(() => items.value.length ? Math.round(100 * packed.value / items.value.length) : 0)
 const shown = computed(() => filter.value === 'todo' ? items.value.filter(i => !i.packed) : filter.value === 'done' ? items.value.filter(i => i.packed) : items.value)
-const updated = computed(() => order.value?.updatedAt ? zoned(intlLocale(), { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(order.value.updatedAt)) : '')
+const updated = computed(() => fetchedAt.value ? zoned(intlLocale(), { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(fetchedAt.value) : '')
 const filters = computed(() => [
   { key: 'all', label: t('All'), n: items.value.length },
   { key: 'todo', label: t('To pack'), n: left.value },
@@ -49,24 +50,28 @@ function merge(next, { notice = false } = {}) {
 async function load({ quiet = false } = {}) {
   if (!quiet) { loading.value = true; loadError.value = '' }
   try {
-    const next = await api(url())
-    gone.value = false
+    const next = await publicApi(url())
+    gone.value = ''
+    loadError.value = ''
     merge(next, { notice: quiet && !!order.value })
+    fetchedAt.value = new Date()
     document.title = t('Packing list') + ' · ' + next.hotel
+    if (!timer) startPolling()
   } catch (e) {
-    if (e.status === 404) { gone.value = true; order.value = null; stopPolling() }
+    if (e.status === 404 || e.status === 410) { gone.value = e.status === 410 ? 'inactive' : 'invalid'; order.value = null; stopPolling() }
+    else if (e.status === 429) { loadError.value = t('Too many requests. Wait a minute, then try again.'); stopPolling() }
     else if (!quiet) loadError.value = t('The packing list could not be loaded. Check your internet connection.')
   } finally {
     if (!quiet) loading.value = false
   }
 }
 async function toggle(item, value) {
-  if (!order.value?.packable || pending.value.has(item.position)) return
+  if (!order.value || order.value.readOnly || pending.value.has(item.position)) return
   failed.value = null
   item.packed = value
   pending.value = new Set([...pending.value, item.position])
   try {
-    const next = await api(url('/items/' + item.position + '/pack'), 'POST', { packed: value, productId: item.productId, unit: item.unit })
+    const next = await publicApi(url('/items/' + item.position + '/pack'), 'POST', { packed: value, productName: item.productName, unit: item.unit, quantity: item.quantity })
     pending.value.delete(item.position)
     pending.value = new Set(pending.value)
     merge(next)
@@ -74,8 +79,8 @@ async function toggle(item, value) {
     pending.value.delete(item.position)
     pending.value = new Set(pending.value)
     item.packed = !value
-    if (e.status === 404) { gone.value = true; order.value = null; return }
-    failed.value = { item, value, message: e.status === 409 ? e.message : '' }
+    if (e.status === 404 || e.status === 410) { gone.value = e.status === 410 ? 'inactive' : 'invalid'; order.value = null; stopPolling(); return }
+    failed.value = { item, value, message: [409, 429].includes(e.status) ? e.message : '' }
     if (e.status === 409) load({ quiet: true })
   }
 }
@@ -94,7 +99,6 @@ function stopPolling() { clearInterval(timer); timer = 0 }
 function onVisible() { if (document.visibilityState === 'visible' && order.value) load({ quiet: true }) }
 onMounted(async () => {
   await load()
-  if (!gone.value) startPolling()
   document.addEventListener('visibilitychange', onVisible)
 })
 onBeforeUnmount(() => { stopPolling(); document.removeEventListener('visibilitychange', onVisible) })
@@ -104,20 +108,20 @@ onBeforeUnmount(() => { stopPolling(); document.removeEventListener('visibilityc
   <div class="sh">
     <main v-if="gone" class="sh-gone">
       <span class="sh-gone-ic"><Icon name="lock" :size="34" /></span>
-      <h1>{{ t('This link is no longer valid') }}</h1>
-      <p>{{ t('Ask your supplier for a new link.') }}</p>
+      <h1>{{ gone === 'inactive' ? t('This link is not active') : t('This link is no longer valid') }}</h1>
+      <p>{{ gone === 'inactive' ? t('The order is closed or the link has expired. Ask your supplier for a new link.') : t('Ask your supplier for a new link.') }}</p>
     </main>
     <template v-else>
       <header class="sh-top">
         <p class="sh-brand"><span class="sh-logo" aria-hidden="true">OD</span>{{ t('Packing list') }} · OrderDesk</p>
         <template v-if="order">
           <h1 class="sh-title">{{ order.hotel }}</h1>
-          <p class="sh-sub">{{ t('Order {code}', { code: order.code }) }} · {{ date(order.orderDate) }} · {{ t('{n} kinds of items', { n: items.length }) }}</p>
+          <p class="sh-sub">{{ t('Order {code}', { code: order.code }) }} · {{ t('{n} kinds of items', { n: items.length }) }}</p>
           <div class="sh-prog">
             <p class="t"><b role="status">{{ t('{done}/{total} packed', { done: packed, total: items.length }) }}</b><span>{{ left ? t('{n} to go', { n: left }) : '' }}</span></p>
             <div class="bar" role="progressbar" :aria-valuenow="packed" aria-valuemin="0" :aria-valuemax="items.length" :aria-label="t('Packed items')"><i :style="{ width: percent + '%' }"></i></div>
           </div>
-          <p class="sh-note">{{ t('Anyone with this link can tick items. There are no prices on this page.') }}</p>
+          <p v-if="!order.readOnly" class="sh-note">{{ t('Anyone with this link can tick items. There are no prices on this page.') }}</p>
         </template>
         <h1 v-else class="sh-title">{{ t('Packing list') }}</h1>
       </header>
@@ -127,17 +131,17 @@ onBeforeUnmount(() => { stopPolling(); document.removeEventListener('visibilityc
         <ul v-if="loading && !order" class="pk" aria-hidden="true"><li v-for="n in 5" :key="n" class="pk-sk"><span class="sk w60"></span><span class="sk w30"></span></li></ul>
         <template v-if="order">
           <p v-if="!items.length" class="hint">{{ t('This order has no items.') }}</p>
-          <div v-else-if="!left" class="alert success sh-alert" role="status"><Icon name="checkCircle" :size="20" /> {{ t('Everything is packed. Thank you!') }}</div>
+          <div v-else-if="!left && !order.readOnly" class="alert success sh-alert" role="status"><Icon name="checkCircle" :size="20" /> {{ t('Everything is packed. Thank you!') }}</div>
           <div v-if="changedByOthers" class="alert info sh-alert" role="status">{{ t('Someone else just updated the list. The view has been refreshed.') }} <button class="text-button" type="button" @click="changedByOthers = false">{{ t('Close') }}</button></div>
           <div v-if="failed" class="alert error sh-alert" role="alert">{{ failed.message || t('The change was not saved. The tick on “{name}” was put back.', { name: failed.item.productName }) }} <button class="text-button" type="button" @click="retry">{{ t('Try again') }}</button></div>
-          <p v-if="!order.packable" class="alert warn sh-alert" role="note">{{ t('This order has been shipped or closed. Ticks can no longer be changed.') }}</p>
+          <p v-if="order.readOnly" class="alert warn sh-alert" role="note">{{ t('This order has been shipped, so ticks can no longer be changed.') }}</p>
           <div class="sh-seg" role="group" :aria-label="t('Show')">
             <button v-for="f in filters" :key="f.key" type="button" class="chip" :aria-pressed="filter === f.key" @click="filter = f.key">{{ f.label }} <span class="c">{{ f.n }}</span></button>
           </div>
           <ul v-if="shown.length" class="pk">
             <li v-for="item in shown" :key="item.position" :class="{ done: item.packed }">
               <label>
-                <input type="checkbox" :checked="item.packed" :disabled="!order.packable" :aria-busy="pending.has(item.position)" @change="toggle(item, $event.target.checked)" />
+                <input type="checkbox" :checked="item.packed" :disabled="order.readOnly" :aria-busy="pending.has(item.position)" @change="toggle(item, $event.target.checked)" />
                 <span class="nm"><span class="t1">{{ item.productName }}</span><small v-if="item.sku">{{ item.sku }}</small></span>
                 <span class="qt">{{ quantity(item.quantity) }}<small>{{ item.unit }}</small></span>
               </label>

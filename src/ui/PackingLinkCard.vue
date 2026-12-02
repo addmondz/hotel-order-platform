@@ -3,7 +3,7 @@ import { computed, onMounted, ref } from 'vue'
 import Icon from '../Icon.vue'
 import ConfirmDialog from './ConfirmDialog.vue'
 import { api } from '../api'
-import { dateTime, orderCode } from '../format'
+import { date, dateTime, orderCode } from '../format'
 import { t } from '../i18n'
 import { copyText, packingShareText, packingUrl, waLink } from '../share'
 import { toast } from './toast'
@@ -48,7 +48,7 @@ async function copy() { toast((await copyText(url.value)) ? t('Link copied') : t
   <section class="packing-card no-print" :aria-labelledby="'pl-' + order.id" :aria-busy="busy">
     <header>
       <h2 :id="'pl-' + order.id"><Icon name="box" :size="20" /> {{ t('Packing list') }}</h2>
-      <span v-if="link" class="badge" :class="link.active ? 'b-invoiced' : 'b-cancelled'">{{ link.active ? t('Active') : t('Not active') }}</span>
+      <span v-if="link" class="badge" :class="link.active ? 'b-invoiced' : 'b-cancelled'">{{ link.active ? t('Active') : link.expired ? t('Expired') : t('Not active') }}</span>
     </header>
     <div v-if="error" class="alert error" role="alert">{{ error }}</div>
     <template v-if="link">
@@ -60,7 +60,7 @@ async function copy() { toast((await copyText(url.value)) ? t('Link copied') : t
         <label class="pl-field">{{ t('Link for the packing team') }}
           <input :value="url" readonly @focus="$event.target.select()" />
         </label>
-        <p class="hint">{{ t('Anyone with the link can see the items (no prices) and tick them as packed.') }}</p>
+        <p class="hint">{{ t('Anyone with the link can see the items (no prices) and tick them as packed.') }} {{ t('Valid until {date}. A new link renews it for 14 days.', { date: date(link.expiresAt) }) }}</p>
         <div class="pl-actions">
           <a class="primary small" :href="waLink(shareText)" target="_blank" rel="noopener noreferrer"><Icon name="chat" /> {{ t('Share to WhatsApp') }}</a>
           <button class="secondary small" type="button" :disabled="busy" @click="copy"><Icon name="copy" /> {{ t('Copy link') }}</button>
@@ -68,8 +68,11 @@ async function copy() { toast((await copyText(url.value)) ? t('Link copied') : t
           <button class="danger-outline small" type="button" :disabled="busy" @click="confirmRevoke = true">{{ t('Revoke link') }}</button>
         </div>
       </template>
+      <template v-else-if="link.closed">
+        <p class="hint">{{ t('This order is closed, so its packing link is no longer active.') }}</p>
+      </template>
       <template v-else>
-        <p class="hint">{{ t('No active link. Create one to share the packing list with your team.') }}</p>
+        <p class="hint">{{ link.expired ? t('The link has expired. Create a new one to share the packing list again.') : t('No active link. Create one to share the packing list with your team.') }}</p>
         <div class="pl-actions"><button class="primary small" type="button" :disabled="busy" @click="create"><Icon name="plus" /> {{ t('Create link') }}</button></div>
       </template>
     </template>

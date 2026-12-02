@@ -30,3 +30,11 @@ export async function api(path, method = 'GET', body) {
 
 export const collection = (data, key) => Array.isArray(data) ? data : (data?.[key] ?? data?.data ?? [])
 export const resource = (data, key) => data?.[key] ?? data?.data ?? data
+
+// Public packing page: stateless. No cookies are sent or stored and no CSRF token is fetched
+// (the link itself is the credential), so these calls never create a session.
+export async function publicApi(path, method = 'GET', body) {
+  const headers = { Accept: 'application/json', 'X-Locale': locale.value }
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  return parse(await fetch('/api' + path, { method, credentials: 'omit', headers, cache: 'no-store', body: body === undefined ? undefined : JSON.stringify(body) }))
+}
