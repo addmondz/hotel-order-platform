@@ -958,14 +958,15 @@ td.amount { text-align: right; }
 .od-acts.pair > .secondary { min-height: 48px; }
 .od-acts .primary[disabled], .od-acts .primary[aria-disabled="true"] { opacity: .45; cursor: not-allowed; }
 /* Three actions: one compact row, ~40px visual / 44px hit, no overflow at 360. */
-.od-acts.compact { display: flex; flex-wrap: nowrap; gap: 4px; justify-content: stretch; }
-.od-acts.compact > .secondary, .od-acts.compact > .print-split { position: relative; flex: 1 1 0; min-width: 0; height: 40px; min-height: 40px; padding: 0 6px; font-size: 12px; gap: 4px; }
+.od-acts.compact { display: flex; flex-wrap: nowrap; gap: 4px; justify-content: stretch; overflow: visible; }
+.od-acts.compact > .secondary, .od-acts.compact > .print-split { position: relative; flex: 1 1 0; min-width: 0; height: 40px; min-height: 40px; padding: 0 4px; font-size: 12px; gap: 4px; }
 .od-acts.compact > .secondary::before, .od-acts.compact .print-split::before { content: ""; position: absolute; inset: -2px; }
 .od-acts.compact > .secondary { justify-content: center; white-space: nowrap; overflow: hidden; }
 .od-acts.compact > .secondary .icon { flex: none; }
-.od-acts.compact .print-split { display: flex; max-width: none; }
-.od-acts.compact .print-split-main { min-height: 40px; height: 40px; padding: 0 6px; font-size: 12px; gap: 4px; min-width: 0; }
-.od-acts.compact .print-split-toggle { width: 36px; min-width: 36px; height: 40px; min-height: 40px; padding: 0; }
+.od-acts.compact .print-split { display: flex; flex: 1.25 1 0; max-width: none; }
+.od-acts.compact .print-split-main { min-height: 40px; height: 40px; padding: 0 8px; font-size: 12px; gap: 0; min-width: 0; }
+.od-acts.compact .print-split-main .icon { display: none; }
+.od-acts.compact .print-split-toggle { width: 32px; min-width: 32px; height: 40px; min-height: 40px; padding: 0; margin-left: 1px; }
 .od-acts.compact .print-split-paper { display: none; }
 
 /* packing: icon-over-label on every breakpoint, no URL field */
