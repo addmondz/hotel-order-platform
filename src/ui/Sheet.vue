@@ -4,7 +4,7 @@ import { nextTick, onBeforeUnmount, ref, useId, watch } from 'vue'
 import Icon from '../Icon.vue'
 
 // Bottom sheet on phones, centred dialog on wider screens.
-const props = defineProps({ open: Boolean, title: String, busy: Boolean, wide: Boolean })
+const props = defineProps({ open: Boolean, title: String, busy: Boolean, wide: Boolean, noAutofocus: Boolean })
 const emit = defineEmits(['close'])
 const id = useId()
 const panel = ref(null)
@@ -26,7 +26,9 @@ watch(() => props.open, async open => {
     lastFocus = document.activeElement
     document.documentElement.classList.add('sheet-lock')
     await nextTick()
-    const target = panel.value?.querySelector('[autofocus],input:not([type=hidden]):not(:disabled),select:not(:disabled),textarea') || panel.value
+    // Forms normally focus their first field; `no-autofocus` keeps focus on the dialog itself
+    // (no keyboard pops up on phones) unless a field is marked autofocus.
+    const target = panel.value?.querySelector(props.noAutofocus ? '[autofocus]' : '[autofocus],input:not([type=hidden]):not(:disabled),select:not(:disabled),textarea') || panel.value
     target?.focus({ preventScroll: true })
   } else {
     document.documentElement.classList.remove('sheet-lock')

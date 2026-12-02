@@ -521,7 +521,7 @@ function newOrder() {
   draftPrices = []
   orderDraft.value = { customerId: '', notes: '', items: [] }
   showItemErrors.value = false
-  orderDraftSnapshot = ''
+  orderDraftSnapshot.value = ''
   orderSheet.value = true
 }
 function changeOrderCustomer() {
@@ -562,7 +562,7 @@ function editOrder() {
       notes: o.notes || '',
       items: o.items.map(line => ({ ...line, unitPrice: line.unitPrice ?? '', key: ++localItemId, suggestedPrice: null, priceSource: '' })),
     }
-    orderDraftSnapshot = JSON.stringify(draftShape(orderDraft.value))
+    orderDraftSnapshot.value = JSON.stringify(draftShape(orderDraft.value))
     showItemErrors.value = false
     orderSheet.value = true
   })
@@ -571,14 +571,16 @@ function closeOrderSheet() {
   if (busy.value) return
   const d = orderDraft.value
   const entered = d && !d.id && (d.items.some(i => i.productId !== '' || Number(i.quantity) > 0) || d.notes?.trim())
-  const edited = d?.id && orderDraftSnapshot && JSON.stringify(draftShape(d)) !== orderDraftSnapshot
+  const edited = d?.id && orderDraftSnapshot.value && JSON.stringify(draftShape(d)) !== orderDraftSnapshot.value
   if (entered || edited) {
     confirm.value = { discard: true, title: d.id ? t('Discard your changes?') : t('Discard this order?'), message: d.id ? t('Your edits to this order will be lost.') : t('The items you entered will be lost.'), label: d.id ? t('Discard changes') : t('Discard order'), cancel: t('Keep editing'), danger: true }
     return
   }
   orderSheet.value = false
 }
-let orderDraftSnapshot = ''
+const orderDraftSnapshot = ref('')
+// An existing order can only be saved once something changed (customer, notes or any item field).
+const orderUnchanged = computed(() => !!orderDraft.value?.id && !!orderDraftSnapshot.value && JSON.stringify(draftShape(orderDraft.value)) === orderDraftSnapshot.value)
 const draftShape = d => ({ c: String(d.customerId), n: d.notes || '', i: d.items.map(i => [String(i.productId), i.unit, String(i.quantity), String(i.unitPrice ?? '')]) })
 function saveOrder() {
   return action(async () => {
@@ -1337,7 +1339,7 @@ async function currencyChanged() {
 
     <TabBar class="mobile-only" :tabs="tabs" :current="tabKey" :disabled="busy" :fab="createAction ? 'plus' : ''" :fab-label="createAction?.label" @select="navigate" @fab="createAction?.run()" />
 
-    <Sheet :open="orderSheet" :busy="busy" wide :title="orderDraft?.id ? t('Edit order') : t('New order')" @close="closeOrderSheet">
+    <Sheet :open="orderSheet" :busy="busy" wide no-autofocus :title="orderDraft?.id ? t('Edit order') : t('New order')" @close="closeOrderSheet">
       <form v-if="orderDraft" id="order-form" class="sheet-form" @submit.prevent="saveOrder">
         <div v-if="sheetError" class="alert error" role="alert">{{ sheetError }}</div>
         <p v-if="orderDraft.id && orderDraft.status !== 'pending'" class="alert warn invoice-edit-note" role="note">{{ t('Saving changes sends this order back to Pending. Check the prices, then send the invoice again (it keeps its number).') }}</p>
@@ -1360,8 +1362,9 @@ async function currencyChanged() {
       </form>
       <template #footer>
         <div class="foot-sum"><span>{{ plural(orderDraft?.items.length || 0, 'item') }}</span><b>{{ money(estimatedTotal) }}</b></div>
-        <p v-if="orderDraft && !canSaveOrder" class="hint foot-hint">{{ orderDraft.customerId === '' ? t('Choose a customer to save.') : !orderDraft.items.length ? t('Add at least one item to save.') : t('Complete each item to save.') }}</p>
-        <button class="primary block" form="order-form" type="submit" :disabled="busy || !canSaveOrder">{{ busy ? t('Saving…') : (orderDraft?.id ? t('Save changes') : t('Save order')) }}</button>
+        <p v-if="orderDraft && canSaveOrder && orderUnchanged" class="hint foot-hint">{{ t('Change something to save.') }}</p>
+        <p v-else-if="orderDraft && !canSaveOrder" class="hint foot-hint">{{ orderDraft.customerId === '' ? t('Choose a customer to save.') : !orderDraft.items.length ? t('Add at least one item to save.') : t('Complete each item to save.') }}</p>
+        <button class="primary block" form="order-form" type="submit" :disabled="busy || !canSaveOrder || orderUnchanged">{{ busy ? t('Saving…') : (orderDraft?.id ? t('Save changes') : t('Save order')) }}</button>
       </template>
     </Sheet>
 

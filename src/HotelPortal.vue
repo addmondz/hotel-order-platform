@@ -25,7 +25,9 @@ const error = ref('')
 
 const views = { '/customer': 'catalog', '/customer/catalog': 'catalog', '/customer/cart': 'cart', '/customer/orders': 'orders', '/customer/invoices': 'invoices', '/customer/account': 'account', '/customer/transactions': 'transactions' }
 const view = computed(() => views[loc.value.path] || 'catalog')
-const tab = computed(() => ({ catalog: 'catalog', cart: 'cart', orders: 'orders', invoices: 'orders', account: 'account', transactions: 'account' })[view.value])
+const sentStep = computed(() => view.value === 'cart' && param('step') === 'done')
+// The success screen points to Orders, so that tab is the one highlighted there.
+const tab = computed(() => sentStep.value ? 'orders' : ({ catalog: 'catalog', cart: 'cart', orders: 'orders', invoices: 'orders', account: 'account', transactions: 'account' })[view.value])
 const confirmStep = computed(() => view.value === 'cart' && param('step') === 'confirm')
 const tabs = computed(() => [
   { key: 'catalog', label: t('Catalog'), icon: 'store' },
@@ -35,7 +37,7 @@ const tabs = computed(() => [
 ])
 const paths = { catalog: '/customer/catalog', cart: '/customer/cart', orders: '/customer/orders', account: '/customer/account' }
 // A floating action bar sits above the tab bar on these screens (phones).
-const hasBar = computed(() => (view.value === 'catalog' && cartCount.value > 0) || view.value === 'cart' || (view.value === 'invoices' && !!param('invoice')))
+const hasBar = computed(() => (view.value === 'catalog' && cartCount.value > 0) || (view.value === 'cart' && !sentStep.value) || (view.value === 'invoices' && !!param('invoice')))
 
 function fail(e) {
   if (e?.status === 401) emit('sign-in-needed')
