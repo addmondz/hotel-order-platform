@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Support\BusinessTime;
 use App\Support\Money;
+use App\Support\OrderFlow;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -43,9 +44,9 @@ class TransactionController extends Controller
         $endUtc = $end->utc()->toDateTimeString();
 
         $payload = DB::transaction(function () use ($customerId, $isStaff, $month, $startDate, $endDate, $startUtc, $endUtc) {
-            $invoices = DB::table('orders')->where('customer_id', $customerId)->where('status', 'invoiced');
+            $invoices = DB::table('orders')->where('customer_id', $customerId)->whereIn('status', OrderFlow::BILLED);
             $payments = DB::table('invoice_payments as payments')->join('orders', 'orders.id', '=', 'payments.order_id')
-                ->where('orders.customer_id', $customerId)->where('orders.status', 'invoiced')->whereNull('payments.voided_at');
+                ->where('orders.customer_id', $customerId)->whereIn('orders.status', OrderFlow::BILLED)->whereNull('payments.voided_at');
 
             $opening = (int) (clone $invoices)->where('issued_at', '<', $startUtc)->sum('total')
                 - (int) (clone $payments)->where('payments.paid_on', '<', $startDate)->sum('payments.amount');

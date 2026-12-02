@@ -55,10 +55,12 @@ class StaffAuthController extends Controller
                 ->header('Retry-After', (string) $retryAfter);
         }
 
-        if (! Auth::attemptWhen(
-            ['username' => $username, 'password' => $input['password']],
-            fn (User $user): bool => $hotel === null || $user->isHotel() === $hotel,
-        )) {
+        $allowed = fn (User $user): bool => $hotel === null || $user->isHotel() === $hotel;
+        // Username first; an email address still works for accounts that have one on file.
+        $signedIn = Auth::attemptWhen(['username' => $username, 'password' => $input['password']], $allowed)
+            || (str_contains($username, '@') && ! User::where('username', $username)->exists()
+                && Auth::attemptWhen(['email' => $username, 'password' => $input['password']], $allowed));
+        if (! $signedIn) {
             // Only failures count: a busy office or hotel NAT signing in correctly is never locked out.
             RateLimiter::hit($account, 900);
             RateLimiter::hit($network, 900);

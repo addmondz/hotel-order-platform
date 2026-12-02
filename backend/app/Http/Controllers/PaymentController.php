@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Support\BusinessTime;
 use App\Support\Money;
+use App\Support\OrderFlow;
 use App\Support\ReceiptImage;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -110,6 +111,7 @@ class PaymentController extends Controller
                 OrderDeskController::paymentEvent($orderId, (int) $request->user()->id, 'payment_recorded', $at, [
                     'paymentId' => $paymentId, 'amount' => $amount, 'paidOn' => $data['paidOn'], 'reference' => $data['reference'] ?? null,
                 ]);
+                OrderFlow::settle($orderId, (int) $request->user()->id, $at);
 
                 return $this->summary($orderId, (int) $invoice->total);
             }, 3);
@@ -164,6 +166,7 @@ class PaymentController extends Controller
             OrderDeskController::paymentEvent((int) $invoice->id, $userId, 'payment_voided', $at, [
                 'paymentId' => (int) $row->id, 'amount' => (int) $row->amount, 'paidOn' => $row->paid_on, 'reference' => $row->reference, 'reason' => $reason,
             ]);
+            OrderFlow::settle((int) $invoice->id, $userId, $at);
 
             return $this->summary((int) $invoice->id, (int) $invoice->total);
         }, 3);
@@ -192,9 +195,11 @@ class PaymentController extends Controller
     private function invoice(string $id, bool $lock = false): object
     {
         $query = DB::table('orders')->where('id', $id);
-        $order = ($lock ? $query->lockForUpdate() : $query)->first(['id', 'status', 'total']);
+        $order = ($lock ? $query->lockForUpdate() : $query)->first(['id', 'status', 'total', 'invoice_number']);
         abort_unless($order, 404, __('Invoice not found.'));
-        abort_unless($order->status === 'invoiced', 409, __('Payments can only be recorded for issued invoices.'));
+        // Reading the list also works while an edited invoice waits for new prices, and after a refund.
+        $readable = $order->invoice_number !== null && in_array($order->status, ['pending', 'refunded'], true);
+        abort_unless(OrderFlow::billed($order->status) || (! $lock && $readable), 409, __('Payments can only be recorded for issued invoices.'));
 
         return $order;
     }
